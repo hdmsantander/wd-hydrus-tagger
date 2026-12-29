@@ -22,7 +22,7 @@ python run.py
 # No check for: help | usage | -h | --help (shell), run.py -h/--help, or --generate-config as first arg
 ```
 
-**Docker:** see **`docs/DOCKER.md`**. **`./start.sh docker-run-all -d`** starts tagger + hydrus-web (`--profile hydrus-web`); **`./start.sh docker-run -d`** is tagger only; **`./start.sh run-native-web`** runs the tagger natively (host GPU) and hydrus-web in Docker. On AMD ROCm hosts (`/dev/kfd`) docker helpers also apply **`docker-compose.amd.yml`**. Compose mounts **`config.yaml` read-only** — **`PATCH /api/config`** updates in-memory only when the file cannot be written; set **`HYDRUS_WEB_URL`** / **`HYDRUS_API_URL`** / **`WD_TAGGER_USE_GPU`** env or edit host **`config.yaml`** to persist. Default **`HYDRUS_API_URL`** reaches Hydrus on the host via **`host.docker.internal:45869`**. Face tagging: **`pip install -e ".[face]"`** (included in Docker image); see **`docs/FACE_TAGGING.md`**.
+**Docker:** see **`docs/DOCKER.md`**. **`./start.sh docker-run -d`** runs the **`wd-tagger`** container (AMD ROCm hosts with `/dev/kfd` also apply **`docker-compose.amd.yml`**). **`hydrus-web`** was extracted in **`v0.2.0`** into its own standalone Linux service at **`/home/fabian/Documentos/Software/Hydrus web/`** (see **`docs/UPGRADE_V0_2.md`**). Compose mounts **`config.yaml` read-only** — **`PATCH /api/config`** updates in-memory only when the file cannot be written; set **`HYDRUS_WEB_URL`** / **`HYDRUS_API_URL`** / **`WD_TAGGER_USE_GPU`** env or edit host **`config.yaml`** to persist. Default **`HYDRUS_API_URL`** reaches Hydrus on the host via **`host.docker.internal:45869`**. Face tagging: **`pip install -e ".[face]"`** (included in Docker image); see **`docs/FACE_TAGGING.md`**.
 
 Configuration lives in `config.yaml` (copy from `config.example.yaml` on first setup). The app requires a running Hydrus Network instance with API access enabled. **`models_dir`**: use `./models` (repo-relative); temp/pytest paths are coerced to `<repo>/models` unless `WD_TAGGER_ALLOW_TMP_MODELS_DIR=1` (tests). **`gpu_backend`**: `auto` | `cuda` | `rocm` | `directml` | `cpu` for ONNX EP selection (AMD: `rocm` + `onnxruntime-rocm` / `onnxruntime-migraphx`). Defaults: **`wd_skip_inference_if_marker_present`** and **`wd_append_model_marker_tag`** are **true** (skip ONNX when `wd14:` marker present; append marker after run).
 
@@ -42,7 +42,7 @@ The backend runs ONNX-based image classification models (WD14 Tagger v3) and pro
 **Routes** (`backend/routes/`) — routers mounted under `/api`:
 - `connection.py` → `/api/connection/*` — Hydrus API credential verification, service listing
 - `files.py` → `/api/files/*` — search, metadata, thumbnail/file proxy
-- `tagger.py` → `/api/tagger/*` — model management, inference, tag application, WebSocket progress, `GET /api/tagger/session/status` for multi-tab read-only progress
+- `tagger.py` (mounts `tagger_http.py`, `tagger_ws.py`, `tagger_apply.py`, `tagger_ws_transport.py`) → `/api/tagger/*` — model management, inference, tag application, WebSocket progress, `GET /api/tagger/session/status` for multi-tab read-only progress
 - `config_routes.py` → `/api/config/*` — runtime config get/patch (thresholds, prefixes, `default_model`, `target_tag_service`, WD marker flags, face thresholds, `gpu_backend`, `apply_tags_http_batch_size`, `allow_ui_shutdown`, grace seconds, etc.)
 - `face.py` → `/api/face/*` — InsightFace detect/recognize, WebSocket batch detect, embedding DB stats
 - `app_control.py` → `/api/app/*` — status metrics, graceful UI shutdown (flush/cancel tagging, unload ONNX, exit)
@@ -74,8 +74,9 @@ Vanilla JS with ES modules, no bundler. State management via simple pub/sub patt
 - `js/app.js` — entry point, initializes all components
 - `js/layout.js` — collapsible sidebar (desktop collapse + mobile drawer); `localStorage` key `wd_tagger_sidebar_hidden`
 - `js/api.js` — fetch-based HTTP client for backend API
-- `js/components/` — UI components (connection, gallery, tagger, progress, settings)
-- `js/utils/dom.js` — lightweight DOM helpers (`$`, `el`, `show`, `hide`)
+- `js/components/` — UI components (connection, gallery, gallery_selection_toast, viewer, tagger, tagger_progress, face, progress, settings)
+- `js/config_mapper.js` — maps API config payloads into UI inputs/state
+- `js/utils/` — lightweight DOM helpers (`dom.js`), Hydrus tag helpers (`hydrus.js`), optional standalone Hydrus web link helpers (`hydrus_web.js`), selection navigation (`selection_nav.js`)
 
 ## Key Patterns
 

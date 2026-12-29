@@ -2,7 +2,7 @@
 
 A web tool that automatically generates tags for images in Hydrus Network using WD14 Tagger v3.
 
-The **web UI is English by default**. Traditional Chinese documentation is in [README.zh-TW.md](README.zh-TW.md). Technical upgrade notes live in [docs/UPGRADE.md](docs/UPGRADE.md).
+The **web UI is English by default**. See **[docs/UPGRADE_V0_2.md](docs/UPGRADE_V0_2.md)** for the `v0.2.0` release & migration notes (including standalone `hydrus-web` extraction and face DB migration), and [docs/UPGRADE.md](docs/UPGRADE.md) for earlier history.
 
 ---
 
@@ -144,7 +144,7 @@ Coverage is configured under **`[tool.coverage.*]`** in `pyproject.toml` (branch
 | Apply all tags (results screen) | `api.applyTags` | `POST /api/tagger/apply` |
 | Settings save | `api.getConfig`, `api.updateConfig` | `GET` / `PATCH /api/config` (includes **`ort_enable_profiling`**, **`ort_profile_dir`**, learning caps, etc.) |
 | Server status / stop | `api.getAppStatus`, `api.shutdownApp` | `GET /api/app/status`, `POST /api/app/shutdown` (after stop, SPA shows full-page offline view; tab also probes this URL if the process dies elsewhere) |
-| *(unused by SPA)* | `api.predict` | `POST /api/tagger/predict` (batch tagging without WebSocket; scripts / tools) |
+| Viewer / scripts | `api.predict` | `POST /api/tagger/predict` (single-file viewer predict + batch tagging without WebSocket) |
 
 ---
 
@@ -198,7 +198,7 @@ general_threshold: 0.35               # General tag confidence threshold
 character_threshold: 0.85             # Character tag confidence threshold
 
 # Hydrus tag service name
-target_tag_service: "my tags"
+target_tag_service: "local tags"
 
 # Tag prefixes
 general_tag_prefix: ""                # General tag prefix (empty = no prefix)
@@ -208,8 +208,8 @@ rating_tag_prefix: "rating:"          # Rating tag prefix
 # Batch processing & Hydrus I/O (see config.example.yaml for a CPU-tuned example)
 batch_size: 8                         # Images per ONNX batch
 hydrus_download_parallel: 8           # Concurrent Hydrus file downloads per batch
-hydrus_metadata_chunk_size: 256        # File IDs per get_file_metadata (gallery + tagging prefetch)
-apply_tags_every_n: 0                 # Default N for incremental Hydrus writes (0 = off in UI until enabled)
+hydrus_metadata_chunk_size: 512        # File IDs per get_file_metadata (gallery + tagging prefetch)
+apply_tags_every_n: 8                 # Default N for incremental Hydrus writes (0 = off in UI until enabled)
 cpu_intra_op_threads: 8               # ONNX Runtime CPU threads (see docs/UPGRADE.md)
 cpu_inter_op_threads: 1
 
@@ -228,7 +228,7 @@ Validate Python, installed libraries, `config.yaml` (if present), and writable `
 ./wd-hydrus-tagger.sh check    # aliases: doctor, verify
 ```
 
-The **`run`**, **`test`**, **`run-native-web`**, and **`docker-run*`** helpers run this check **first** (unless skipped). To skip it: `./wd-hydrus-tagger.sh run --skip-req-check …` or `WD_TAGGER_SKIP_REQ_CHECK=1`. The check is **not** run for shell help (`help`, `usage`, `-h`, `--help` as the command), for `run.py` help only (`./wd-hydrus-tagger.sh --help` or `run --help`), or for **`--generate-config`** (first argument). When **`use_gpu`** or an explicit **`gpu_backend`** is set, the check lists installed ONNX Runtime providers and validates the shared WD + face GPU plan.
+The **`run`**, **`test`**, and **`docker-run`** helpers run this check **first** (unless skipped). To skip it: `./wd-hydrus-tagger.sh run --skip-req-check …` or `WD_TAGGER_SKIP_REQ_CHECK=1`. The check is **not** run for shell help (`help`, `usage`, `-h`, `--help` as the command), for `run.py` help only (`./wd-hydrus-tagger.sh --help` or `run --help`), or for **`--generate-config`** (first argument). When **`use_gpu`** or an explicit **`gpu_backend`** is set, the check lists installed ONNX Runtime providers and validates the shared WD + face GPU plan.
 
 ```bash
 python run.py
@@ -251,22 +251,16 @@ On the **same machine**, open **http://127.0.0.1:8199** or **http://localhost:81
 See **[docs/DOCKER.md](docs/DOCKER.md)** for image build, compose profiles, health checks, and reaching Hydrus from inside the container (`host.docker.internal`).
 
 ```bash
-# Tagger + optional hydrus-web UI (detached)
-./start.sh docker-run-all -d
-
-# Tagger only
+# Build & start wd-tagger container (detached)
 ./start.sh docker-run -d
 
-# Native tagger (host GPU) + hydrus-web in Docker — recommended on AMD ROCm
-./start.sh run-native-web
-
-# Equivalent compose (hydrus-web on host port 8080 by default)
-docker compose --profile hydrus-web up -d
+# Stop and remove container
+./start.sh docker-down
 ```
 
-Set **`hydrus_web_url: 'http://127.0.0.1:8080'`** in `config.yaml` (or **Settings → Hydrus web URL**) so gallery/viewer links open hydrus-web. In Docker, `config.yaml` is mounted read-only: UI saves apply for the session only unless you edit the file on the host, or set **`HYDRUS_WEB_URL`** in compose.
+`hydrus-web` runs as a separate standalone Linux service outside this repository (see **[docs/UPGRADE_V0_2.md](docs/UPGRADE_V0_2.md)** and `/home/fabian/Documentos/Software/Hydrus web/`). Set **`hydrus_web_url: 'http://127.0.0.1:8080'`** in `config.yaml` (or **Settings → Hydrus web URL**) so gallery/viewer links open hydrus-web. In Docker, `config.yaml` is mounted read-only: UI saves apply for the session only unless you edit the file on the host, or set **`HYDRUS_WEB_URL`** in compose.
 
-**Hydrus from inside the tagger container:** keep **`hydrus_api_url: http://localhost:45869`** in `config.yaml` for native runs. Compose sets **`HYDRUS_API_URL=http://host.docker.internal:45869`** automatically; verify with `curl -sf http://127.0.0.1:8199/api/config` (effective URL should not be `localhost` when the tagger runs in Docker). Smoke: **`./scripts/docker_smoke.sh`** after `docker compose --profile hydrus-web up -d`.
+**Hydrus from inside the tagger container:** keep **`hydrus_api_url: http://localhost:45869`** in `config.yaml` for native runs. Compose sets **`HYDRUS_API_URL=http://host.docker.internal:45869`** automatically; verify with `curl -sf http://127.0.0.1:8199/api/config` (effective URL should not be `localhost` when the tagger runs in Docker). Smoke: **`./scripts/docker_smoke.sh`**.
 
 ### Face tagging
 
@@ -583,7 +577,7 @@ Higher thresholds are recommended for character recognition to avoid false posit
 | `gpu_backend` | string | `auto` | `auto` \| `cuda` \| `rocm` \| `directml` \| `cpu` — see [docs/FACE_TAGGING.md](docs/FACE_TAGGING.md) |
 | `general_threshold` | float | `0.35` | General tag threshold |
 | `character_threshold` | float | `0.85` | Character tag threshold |
-| `target_tag_service` | string | `my tags` | Default tag service |
+| `target_tag_service` | string | `local tags` | Default tag service |
 | `general_tag_prefix` | string | `""` | General tag prefix |
 | `character_tag_prefix` | string | `character:` | Character tag prefix |
 | `rating_tag_prefix` | string | `rating:` | Rating tag prefix |
@@ -596,14 +590,14 @@ Higher thresholds are recommended for character recognition to avoid false posit
 | `hydrus_download_parallel` | int | `8` | Parallel Hydrus `get_file` calls per batch (allowed 1–32) |
 | `hydrus_metadata_chunk_size` | int | `512` | Max file IDs per Hydrus `get_file_metadata` call for gallery loads and tagging prefetch (allowed 32–2048; server clamps out-of-range values) |
 | `tagging_skip_tail_batch_size` | int | `512` | **Tag all (WebSocket):** max outer batch size for marker-only tail work after metadata prefetch (no ONNX; allowed 32–2048). Larger values clear skip-only batches faster. See [docs/PERFORMANCE_AND_TUNING.md](docs/PERFORMANCE_AND_TUNING.md). |
-| `apply_tags_every_n` | int | `0` | Default N for incremental Hydrus writes when enabled in the Tagger panel (Tag all ignores this and uses N = inference batch) |
+| `apply_tags_every_n` | int | `8` | Default N for incremental Hydrus writes when enabled in Settings (Tag all ignores this and uses N = inference batch) |
 | `wd_skip_inference_if_marker_present` | bool | `true` | Skip ONNX when the file already has the model marker tag (see FAQ) |
 | `wd_skip_if_higher_tier_model_present` | bool | `true` | Skip ONNX when `storage_tags` already include a **heavier** WD model marker (`wd14:*` tier table in [docs/PERFORMANCE_AND_TUNING.md](docs/PERFORMANCE_AND_TUNING.md)) |
 | `wd_append_model_marker_tag` | bool | `true` | After inference, append the marker tag (default `wd14:<model_name>`) so later runs can skip |
 | `wd_model_marker_template` | string | `""` | Empty uses `wd14:{model_name}`; may include a `{model_name}` placeholder |
 | `apply_tags_http_batch_size` | int | `100` | Max files per HTTP request for “Apply all tags” (server and UI chunk the same way) |
 | `allow_ui_shutdown` | bool | `true` | Allow **Settings → Stop server** (`POST /api/app/shutdown`); set `false` if the UI is exposed to untrusted networks |
-| `shutdown_tagging_grace_seconds` | float | `1.5` | After a shutdown request, wait this long after signaling flush before cancel + exit (0–30) |
+| `shutdown_tagging_grace_seconds` | float | `0.0` | After a shutdown request, wait this long after signaling flush before cancel + exit (0–30) |
 | `host` | string | `0.0.0.0` | Web UI bind address (`0.0.0.0` = all IPv4 interfaces for LAN access; `127.0.0.1` = local only) |
 | `port` | int | `8199` | Web UI port |
 
@@ -626,7 +620,7 @@ These are fixed in code (not exposed in `config.yaml`); change them only by edit
 
 **Regression tests worth running after I/O or UI changes:** `tests/test_files_metadata_chunk.py` (metadata chunking), `tests/test_tag_merge.py` (marker detection / dedupe), `tests/test_tagger_websocket.py` (includes **`stopping`** / cancel wind-down, incremental final flush, session snapshot `stopping_source`) + `tests/test_tagging_service.py` (batch tagging pipeline), `tests/test_config_route.py` (PATCH allowlist including `hydrus_metadata_chunk_size`, `tagging_skip_tail_batch_size`), `tests/test_config.py` (defaults + **`stable_models_dir_for_config`** / temp coercion), `tests/test_generate_config_script.py` (Linux wizard helpers + non-Linux exit), `tests/test_frontend_english.py` (English UI strings and core module list), `tests/test_log_report.py` / `tests/test_listen_hints.py` (log digest + bind hints), `tests/test_learning_calibration_bytes.py` (T-Learn count/bytes split), `tests/test_dependencies.py` (Hydrus client singleton), `scripts/check_critical_coverage.py` (after `coverage run -m pytest` — see `docs/UPGRADE_V2.md` §18).
 
-**Acceptance (operator):** See **`docs/UPGRADE_V2.md` §18.5** — `./wd-hydrus-tagger.sh check`, full **`pytest`**, Hydrus connect + Tag selected / Tag all + optional tuning and learning-phase calibration. Use **`config.example.yaml`** as the baseline for **8-core / 32 GB / NVMe** (e.g. **512** metadata chunk, **128** HTTP apply chunk); code defaults remain **256** / **100** for smaller machines.
+**Acceptance (operator):** See **`docs/UPGRADE_V2.md` §18.5** and **`docs/UPGRADE_V0_2.md`** — `./wd-hydrus-tagger.sh check`, full **`pytest`**, Hydrus connect + Tag selected / Tag all + optional tuning and learning-phase calibration. Both code defaults and **`config.example.yaml`** now use **512** metadata chunk / **100** HTTP apply chunk (**128** in `config.example.yaml`).
 
 **Tracing the last run:** `./wd-hydrus-tagger.sh log-report` reads `logs/latest.log` (symlink to the current `logs/runs/run-*.log`) and prints counts of **ERROR**/WARNING lines, **ensure_model** / **load_model** cache keywords (`memory_cache_hit`, `disk_cache_hit`, `disk cache miss`, `hub_fetch_this_call`), and Hydrus **metadata** lines (`tag_files metadata rows=…`, `tagging_ws metadata_prefetch`, legacy `tag_files metadata_fetched`; plus **`files metadata_hydrus`** from `POST /api/files/metadata` / gallery).
 

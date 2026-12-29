@@ -39,7 +39,7 @@ Verify installed providers: **`GET /api/face/providers`**.
 
 1. Install ROCm drivers on the host. Native: `pip install -e ".[rocm,face]"` **or** AMD’s wheel `pip install onnxruntime-migraphx -f https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/` (ROCm 7.2.x; do not mix with `onnxruntime` / `onnxruntime-gpu`).
 2. Set `use_gpu: true` and `gpu_backend: rocm`.
-3. Docker: `./start.sh docker-run-all -d` on a ROCm host installs the **`onnxruntime-migraphx`** wheel and maps `/dev/kfd` + `/dev/dri`. Arch/Manjaro **`/opt/rocm` must not be bind-mounted** into the Debian slim image (glibc mismatch). For GPU inference on this machine, run the tagger **natively**: `sudo pacman -S migraphx`, replace CPU ORT with `pip install onnxruntime-migraphx -f https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/`, set `use_gpu: true` and `gpu_backend: rocm`.
+3. Docker: `./start.sh docker-run -d` on a ROCm host installs the **`onnxruntime-migraphx`** wheel and maps `/dev/kfd` + `/dev/dri`. Arch/Manjaro **`/opt/rocm` must not be bind-mounted** into the Debian slim image (glibc mismatch). For GPU inference on this machine, run the tagger **natively**: `sudo pacman -S migraphx`, replace CPU ORT with `pip install onnxruntime-migraphx -f https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/`, set `use_gpu: true` and `gpu_backend: rocm`.
 
 ### Windows DirectML
 
@@ -51,9 +51,8 @@ Verify installed providers: **`GET /api/face/providers`**.
 1. In **Settings → Face models**, refresh/verify the `buffalo_l` cache (Download if missing). Load into memory is optional — the first detect also loads it.
 2. Connect to Hydrus and search files.
 3. Open the **Face tagging** sidebar panel (thresholds and markers live under **Settings → Face tagging**).
-4. **Detect faces** on selection or all search results (same progress overlay as WD tagging, Stop only). Marker tags (`ai face detected` / `face not visible`) are written straight to Hydrus.
-5. **Recognize persons** — staged clustering + immediate Hydrus apply (`person:p#` + recognized marker). No pending review step.
-6. In Hydrus, add tag siblings from `person:p#` to real character names.
+4. Use **Detect + recognize** (one-click primary flow) on selection or all search results — or run **Detect faces** and **Recognize persons** separately. Progress uses the shared overlay (Stop cancels WS detect; HTTP recognize hides Stop). Marker tags (`ai face detected` / `face not visible`) and `person:p#` tags write straight to Hydrus with no pending review step.
+5. In Hydrus, add tag siblings from `person:p#` to real character names.
 
 Settings sliders:
 
@@ -70,9 +69,10 @@ Settings sliders:
 | POST | `/api/face/models/verify` | Check required `buffalo_l` ONNX files |
 | POST | `/api/face/models/download` | Download InsightFace pack into `face_models_dir` |
 | POST | `/api/face/models/load` | Load InsightFace |
+| POST | `/api/face/models/unload` | Unload InsightFace from memory |
 | POST | `/api/face/detect` | HTTP batch detect |
 | WS | `/api/face/ws/progress` | Batch detect with progress |
-| GET | `/api/face/session/status` | Whether a detect WebSocket is active |
+| GET | `/api/face/session/status` | Detect WebSocket and recognize HTTP progress |
 | POST | `/api/face/recognize` | Cluster + apply person tags |
 | POST | `/api/face/reset` | Clear person assignments |
 | POST | `/api/face/clean` | Remove orphans deleted in Hydrus |
@@ -82,27 +82,23 @@ Settings sliders:
 | Key | Default | Notes |
 |-----|---------|--------|
 | `face_models_dir` | `./models/face` | InsightFace model cache |
-| `face_embeddings_db_path` | `./face_data/face_embeddings.db` | **Back up** this file |
+| `face_embeddings_db_path` | `./face_data/face_embeddings.db` | **Back up** this file (see [UPGRADE_V0_2.md](UPGRADE_V0_2.md)) |
 | `face_target_tag_service` | `""` | Falls back to `target_tag_service` |
-| `face_skip_if_detected` | `true` | Skip files already marked detected/not visible, or with any `person:` tag (second run is fast) |
+| `face_skip_if_detected` | `true` | Skip when Hydrus already has detect markers (`ai face detected`, `face not visible`) **or** any `person:` tag on the target service |
+| `face_skip_if_in_db` | `true` | Skip when embeddings for that file hash exist in SQLite |
 | `face_recognition_stages` | `[20,5,3,1]` | Staged `min_faces` for clustering |
-| `face_model_load_timeout_seconds` | `180` | GPU model load timeout before CPU retry |
-| `face_inference_timeout_seconds` | `180` | Per-image inference timeout (GPU) |
+| `face_model_load_timeout_seconds` | `300.0` | GPU model load timeout before CPU retry |
+| `face_inference_timeout_seconds` | `300.0` | Per-image inference timeout (GPU) |
 
 **Videos:** face **detect** processes **still images only** (`image/*`). `video/*` files in the queue are skipped immediately (no download, no model frames). `face_video_frame_count` is reserved for a future optional video path.
 
 Marker tags (configurable): `face_marker_detected`, `face_marker_not_visible`, `face_marker_recognized`, `face_person_tag_prefix`.
 
-| Key | Default | Notes |
-|-----|---------|-------|
-| `face_skip_if_detected` | `true` | Skip when Hydrus already has detect markers (`ai face detected`, `face not visible`) **or** any `person:` tag on the target service |
-| `face_skip_if_in_db` | `true` | Skip when embeddings for that file hash exist in SQLite |
-
 **Incremental workflow (default):** **Detect** appends embeddings to the local database. Already-processed files are skipped via Hydrus markers and/or the embedding DB (`face_skip_if_in_db`). **Recognize** clusters the **entire** database (not the current gallery selection). Default mode **Full recluster** (`recluster_all: true`) regroups every face as the DB grows; **Incremental refine** (`refine_incremental: true`) links only new/unassigned faces and writes Hydrus tags only for files touched in that run.
 
 **Interrupted runs (tag-as-you-go):** Unlike WD tagging’s optional pending queue, face tags commit to Hydrus immediately. **Detect** writes `ai face detected` / `face not visible` after each file finishes (embeddings are stored in SQLite per face). **Stop** cancels at the next file boundary — completed files keep their DB rows and Hydrus markers. Re-run Detect on the same search: skipped files (`face_skip_if_in_db` / marker skip) avoid re-inference. **Recognize** (staged, default) pushes `person:p#` tags to Hydrus after **each clustering stage**, so a stopped recognize run still leaves person tags from completed stages.
 
-**Second run:** with skip flags on, files already processed are skipped without re-inference. Use **Replace existing** on detect to force a rescan.
+**Second run:** with skip flags on, files already processed are skipped without re-inference. Use **Rescan on detect** to force a rescan.
 
 **Recognize again:** **Replace person tags** (default on) removes previous `person:p#` on each file in Hydrus before writing the latest set. **Re-cluster all** (default when incremental refine is off) clears local person links and re-groups every embedding in the DB.
 

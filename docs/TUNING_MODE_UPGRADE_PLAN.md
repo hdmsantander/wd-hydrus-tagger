@@ -1,5 +1,7 @@
 # Tuning / auto-profiling mode — upgrade plan (estimate)
 
+> **Historical / superseded:** This early estimate predates the implemented auto-tuning and learning-phase calibration code. See [PERFORMANCE_AND_TUNING.md](PERFORMANCE_AND_TUNING.md) and [UPGRADE_V0_2.md](UPGRADE_V0_2.md) for current behavior.
+
 This document estimates effort, runtime impact, and design for an optional **throughput tuning mode** aimed at **large “Tag all search results”** runs (the UI path that writes each inference batch to Hydrus incrementally). It is **not implemented**; it is a planning reference.
 
 **Terminology:** There is no “import all pictures” mode in this repo. The closest match is **Tag all search results** (`tagAll` in `frontend/js/components/tagger.js`), which forces `apply_tags_every_n = inference_batch` and requires a tag service.

@@ -1,4 +1,4 @@
-# Image viewer (“booru-style”) — design proposal
+# Image viewer (“booru-style”)
 
 This document describes the **gallery image viewer**: a full-screen visor for inspecting the Hydrus-backed file, editing tags inline (booru-style chips), and running **Predict / Apply** on the same HTTP API as the main tagger.
 
@@ -16,7 +16,7 @@ This document describes the **gallery image viewer**: a full-screen visor for in
 |------|-----------|
 | **Tagged badge** | On cards that already have tags on the **selected tag service** (`#select-service`), the badge shows a compact marker; on **hover** or **keyboard focus** it expands to **Tagged (N)**. The pill uses a **fixed 11px label** and **scale transform** on hover so text does not reflow awkwardly. |
 | **Gestures** | **Ctrl/Cmd+click**: opens the viewer (no selection change). **Double-click** (`click` with `event.detail >= 2`): opens the viewer **without** applying the second click’s selection toggle. **Touch**: **press-and-hold** (~560 ms) with **retro frame + scanline overlay** on the card, then the viewer opens; the following click is suppressed so selection does not flip. |
-| **Cinema mode** | **Cinema** button or **C** key: **radial dimmed backdrop**, **edge-to-edge panel**, **black letterbox** image stage, **taller tag column** (up to ~42dvh) for a theater-style layout. Preference stored in `localStorage` (`wd_tagger_viewer_cinema`). |
+| **Theater mode** | **Theater** button or **C** key: **radial dimmed backdrop**, **edge-to-edge panel**, **black letterbox** image stage, **taller tag column**. Preference stored in `localStorage` (`wd_tagger_viewer_cinema`). |
 | **Gallery performance** | When the **current page’s file id list** is unchanged, the grid **patches cards in place** (selection, badge counts, tooltips) so **thumbnail `<img>` nodes are not recreated**, reducing flicker during multi-select or metadata refreshes. |
 | **Viewer UI** | Full-screen overlay: **thumbnail first** (Hydrus proxy thumbnail), light blur while the **full file** prefetches via `Image()` then decodes on the visible `<img>`. Sidebar: **read-only tags** for other Hydrus services; **editable chips** for the selected write service; **Predict**, **Apply to Hydrus**, **Reset**. **Previous / Next** and **ArrowLeft / ArrowRight** move within the current **search `fileIds`** order (disabled when the file is not in that list). **Esc** blurs the tag field first, then closes. |
 | **Data** | Shared **`extractTagsByService` / `getTagsForService`** in `frontend/js/utils/hydrus.js`. `POST /api/files/metadata`, `GET` thumbnail + file URLs, `POST /api/tagger/predict`, `POST /api/tagger/apply` as in the main tagger. |
@@ -30,8 +30,8 @@ Previously, **Ctrl/Cmd+click** toggled membership in the selection set (common d
 ## Layout (implemented + optional follow-ups)
 
 - **Left:** phased image (thumbnail → full), **Previous / Next** for mobile-friendly navigation.
-- **Right:** read-only **other services**, **editable chips** for the selected write service, **Predict** (merges model output), **Apply to Hydrus**, **Reset** to Hydrus tags. Enter adds a chip; Backspace on an empty field pops the last chip.
-- **Optional later:** zoom/pan, per-tag confidence display, swipe between files, “open in tagger results”.
+- **Right:** read-only **other services**, **editable chips** for the selected write service, **Predict** (merges model output using active model & service), **Apply to Hydrus**, **Reset** (reverts unsaved changes back to Hydrus tags). Enter adds a chip; Backspace on an empty field pops the last chip and updates pending deletions.
+- **Also shipped:** zoom/pan slider + Ctrl+scroll, selection-only navigation cycling, pending add/delete/saved/WD-marker chip legend, and optional standalone **Hydrus web** link (`<a>` to `/pages`).
 
 ### Endpoints to reuse (no new backend required for a first editable version)
 

@@ -41,7 +41,7 @@ pytest -m "not slow"
 pytest -m "ws and not slow" --no-cov
 pytest -m "core or ui" --no-cov
 
-# Docker / hydrus-web static regression (no docker daemon)
+# Docker / hydrus-web link static regression (no docker daemon)
 pytest tests/test_docker_artifacts.py tests/test_hydrus_web_frontend.py --no-cov -q
 ```
 
@@ -51,7 +51,7 @@ pytest tests/test_docker_artifacts.py tests/test_hydrus_web_frontend.py --no-cov
 
 ## Layout
 
-- **`tests/conftest.py`** — Autouse isolation: config singleton, `TaggingService` reset, perf totals reset.
-- **`tests/test_docker_artifacts.py`** — Compose/Dockerfile/dockerignore smoke strings (no daemon).
-- **`tests/test_hydrus_web_frontend.py`** — Static checks for optional hydrus-web UI wiring.
+- **`tests/conftest.py`** — Autouse isolation: config singleton, `face_embeddings_db_path`/`face_models_dir`/`ort_profile_dir` in `tmp_path`, `TaggingService` / `FaceTaggingService` reset, perf totals reset.
+- **`tests/test_docker_artifacts.py`** — Tagger-only Compose/Dockerfile/dockerignore/smoke strings (no daemon).
+- **`tests/test_hydrus_web_frontend.py`** — Static checks for optional standalone `hydrus-web` UI link wiring.
 - **`scripts/check_critical_coverage.py`** — Optional stricter line coverage on selected modules (run after `coverage run`).

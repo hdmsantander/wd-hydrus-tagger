@@ -1,5 +1,7 @@
 # Upgrade plan v2 — refactoring, code health, and automatic performance tuning
 
+> **Historical / completed plan:** Kept for design traceability. Current release notes live in [UPGRADE_V0_2.md](UPGRADE_V0_2.md).
+
 This document turns **`docs/health.md`** and **`docs/TUNING_MODE_UPGRADE_PLAN.md`** into a **sequenced, shippable plan**: what to build, how it maps to the current tree, risks, **UI**, and **test/operations** work. It supersedes ad-hoc execution order but does not replace **`docs/UPGRADE.md`** (dependency/release notes) — add a short pointer there when a milestone ships.
 
 **Product stance:** The user should be able to **enable Tag all with performance auto-tuning**, optionally set **safe bounds** once, and let the run proceed while the program **experiments within those bounds** and **converges** using statistics collected continuously during execution — not a workflow that depends on manual copy-paste of config patches as the primary path.
