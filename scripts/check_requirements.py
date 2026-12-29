@@ -44,6 +44,30 @@ def _check_python_version() -> bool:
     return True
 
 
+def _installed_ort_wheel_names() -> list[str]:
+    """Return installed onnxruntime distribution names (at most one is recommended)."""
+    names = (
+        "onnxruntime",
+        "onnxruntime-gpu",
+        "onnxruntime-rocm",
+        "onnxruntime-migraphx",
+        "onnxruntime-directml",
+    )
+    found: list[str] = []
+    try:
+        import importlib.metadata as md
+
+        for name in names:
+            try:
+                md.version(name)
+                found.append(name)
+            except md.PackageNotFoundError:
+                continue
+    except Exception:
+        return []
+    return found
+
+
 def _check_imports() -> bool:
     modules = [
         ("fastapi", "fastapi"),
@@ -56,6 +80,7 @@ def _check_imports() -> bool:
         ("onnxruntime", "onnxruntime"),
         ("huggingface_hub", "huggingface_hub"),
         ("websockets", "websockets"),
+        ("prometheus_fastapi_instrumentator", "prometheus-fastapi-instrumentator"),
     ]
     for mod, pip_name in modules:
         try:
@@ -70,6 +95,15 @@ def _check_imports() -> bool:
     except Exception as e:
         _fail(f"onnxruntime broken: {e}")
         return False
+    wheels = _installed_ort_wheel_names()
+    if len(wheels) > 1:
+        print(
+            "check_requirements: hint: multiple ONNX Runtime wheels installed "
+            f"({', '.join(wheels)}) — keep only one (CPU or GPU) to avoid EP conflicts",
+            file=sys.stderr,
+        )
+    elif wheels:
+        _ok(f"onnxruntime package: {wheels[0]}")
     _ok("runtime libraries (FastAPI, uvicorn, httpx, ONNX Runtime, …)")
     return True
 
@@ -89,7 +123,11 @@ def _check_config_and_paths(root: Path) -> bool:
     import yaml
     from pydantic import ValidationError
 
-    from backend.config import AppConfig, stable_models_dir_for_config
+    from backend.config import (
+        AppConfig,
+        apply_runtime_config_overrides,
+        stable_models_dir_for_config,
+    )
 
     if cfg_path.is_file():
         try:
@@ -109,6 +147,8 @@ def _check_config_and_paths(root: Path) -> bool:
             _ok("config.yaml absent — using code defaults for path checks")
         cfg = AppConfig()
 
+    cfg = apply_runtime_config_overrides(cfg)
+
     models_dir = Path(stable_models_dir_for_config(cfg.models_dir)).expanduser().resolve()
     try:
         models_dir.mkdir(parents=True, exist_ok=True)
@@ -116,6 +156,15 @@ def _check_config_and_paths(root: Path) -> bool:
         _fail(f"models_dir not writable: {models_dir} ({e})")
         return False
     _ok(f"models_dir ready: {models_dir}")
+
+    _fdb = Path(cfg.face_embeddings_db_path).expanduser()
+    face_db_parent = (_fdb if _fdb.is_absolute() else (root / _fdb)).resolve().parent
+    try:
+        face_db_parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        _fail(f"face_embeddings_db_path dir not writable: {face_db_parent} ({e})")
+        return False
+    _ok(f"face db dir writable: {face_db_parent}")
 
     # Log directory (per-run files under logs/runs/)
     logs_runs = root / "logs" / "runs"
@@ -133,31 +182,50 @@ def _check_config_and_paths(root: Path) -> bool:
 
 
 def _check_gpu_inference(cfg) -> bool:
-    """When GPU inference is configured, require a registered GPU execution provider."""
-    backend = (cfg.gpu_backend or "auto").strip().lower()
-    if backend == "cpu" or (not cfg.use_gpu and backend == "auto"):
-        return True
-
+    """Validate ONNX GPU execution providers for WD tagging and face models."""
     from backend.tagger.ort_providers import (
+        active_gpu_provider_label,
+        available_gpu_providers,
         available_ort_providers,
         gpu_config_error_message,
+        insightface_ctx_id,
         resolve_ort_providers,
     )
 
-    planned = resolve_ort_providers(use_gpu=cfg.use_gpu, gpu_backend=cfg.gpu_backend)
-    gpu_eps = [p for p in planned if p != "CPUExecutionProvider"]
+    installed = available_ort_providers()
+    _ok(f"ONNX Runtime providers: {', '.join(installed)}")
+    gpu_eps = available_gpu_providers()
     if gpu_eps:
+        _ok(f"GPU providers (this platform): {', '.join(gpu_eps)}")
+    else:
+        print(
+            "check_requirements: hint: no GPU execution provider registered "
+            f"(installed: {', '.join(installed)})",
+            file=sys.stderr,
+        )
+
+    backend = (cfg.gpu_backend or "auto").strip().lower()
+    if backend == "cpu" or not cfg.use_gpu:
+        planned = resolve_ort_providers(use_gpu=False, gpu_backend="cpu")
+        _ok(f"inference plan (CPU): {', '.join(planned)}")
+        return True
+
+    planned = resolve_ort_providers(use_gpu=cfg.use_gpu, gpu_backend=cfg.gpu_backend)
+    gpu_active = [p for p in planned if p != "CPUExecutionProvider"]
+    if gpu_active:
+        label = active_gpu_provider_label(planned)
+        ctx = insightface_ctx_id(planned)
         _ok(
-            f"GPU inference configured — planned providers: {', '.join(planned)} "
-            f"(use_gpu={cfg.use_gpu}, gpu_backend={backend})",
+            f"GPU inference plan — WD + face providers: {', '.join(planned)}; "
+            f"active EP: {label}; InsightFace ctx_id={ctx}"
         )
         return True
 
-    installed = ", ".join(available_ort_providers())
+    installed_joined = ", ".join(installed)
     if backend in ("cuda", "rocm", "directml"):
         _fail(
             f"gpu_backend={backend!r} requested but no matching execution provider is registered "
-            f"(installed EPs: {installed}). See docs/FACE_TAGGING.md and docs/DEPENDENCIES.md.",
+            f"(installed EPs: {installed_joined}). See docs/FACE_TAGGING.md and docs/DEPENDENCIES.md.",
         )
         return False
 
@@ -182,6 +250,20 @@ def _check_optional_perf() -> None:
         )
 
 
+def _check_optional_face() -> None:
+    """Face tagging routes are always mounted; hint when optional extras are missing."""
+    try:
+        import insightface  # noqa: F401
+        import sklearn  # noqa: F401
+
+        _ok("face tagging libraries (insightface, scikit-learn)")
+    except ImportError:
+        print(
+            "check_requirements: hint: pip install -e '.[face]' for /api/face (InsightFace + clustering)",
+            file=sys.stderr,
+        )
+
+
 def main() -> int:
     root = _root()
     if not (root / "run.py").is_file():
@@ -194,6 +276,7 @@ def main() -> int:
         return 1
     if not _check_config_and_paths(root):
         return 1
+    _check_optional_face()
     _check_optional_perf()
     print("check_requirements: all checks passed", file=sys.stderr)
     return 0

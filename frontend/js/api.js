@@ -102,7 +102,7 @@ export const api = {
     loadModel: (name) =>
         request('POST', `/api/tagger/models/${name}/load`),
 
-    predict: (fileIds, generalThreshold, characterThreshold, batchSize = null) => {
+    predict: (fileIds, generalThreshold, characterThreshold, batchSize = null, opts = {}) => {
         const body = {
             file_ids: fileIds,
             general_threshold: generalThreshold,
@@ -110,6 +110,12 @@ export const api = {
         };
         if (batchSize != null && Number.isFinite(batchSize) && batchSize > 0) {
             body.batch_size = batchSize;
+        }
+        if (opts && opts.modelName) {
+            body.model_name = opts.modelName;
+        }
+        if (opts && opts.serviceKey) {
+            body.service_key = opts.serviceKey;
         }
         return request('POST', '/api/tagger/predict', body);
     },
@@ -171,6 +177,12 @@ export const api = {
         };
 
         const done = new Promise((resolve, reject) => {
+            let settled = false;
+            const finish = (fn, value) => {
+                if (settled) return;
+                settled = true;
+                fn(value);
+            };
             ws.onmessage = (ev) => {
                 let msg;
                 try {
@@ -198,7 +210,7 @@ export const api = {
                 if (msg.type === 'tuning_timeout') {
                     callbacks.onTuningTimeout?.(msg);
                 }
-                if (msg.type === 'progress' || msg.type === 'file') {
+                if (msg.type === 'progress' || msg.type === 'file' || msg.type === 'heartbeat') {
                     callbacks.onProgress?.(msg);
                 }
                 if (msg.type === 'tags_applied') {
@@ -230,19 +242,19 @@ export const api = {
                         );
                         err.code = 'tagging_busy';
                         err.snapshot = msg.snapshot;
-                        reject(err);
+                        finish(reject, err);
                         ws.close();
                         return;
                     }
                     if (msg.code === 'empty_queue' || msg.code === 'invalid_file_ids') {
                         clearController();
-                        reject(new Error(msg.message || 'Invalid tagging request'));
+                        finish(reject, new Error(msg.message || 'Invalid tagging request'));
                         ws.close();
                         return;
                     }
                     if (Array.isArray(msg.partial_results)) {
                         clearController();
-                        resolve({
+                        finish(resolve, {
                             type: 'stopped',
                             stopped: true,
                             results: msg.partial_results,
@@ -253,7 +265,7 @@ export const api = {
                         });
                     } else {
                         clearController();
-                        reject(new Error(msg.message || 'WebSocket error'));
+                        finish(reject, new Error(msg.message || 'WebSocket error'));
                     }
                     ws.close();
                     return;
@@ -261,18 +273,25 @@ export const api = {
 
                 if (msg.type === 'complete' || msg.type === 'stopped') {
                     clearController();
-                    resolve(msg);
+                    finish(resolve, msg);
                     ws.close();
                 }
             };
 
             ws.onerror = () => {
                 clearController();
-                reject(new Error('WebSocket connection failed'));
+                finish(reject, new Error('WebSocket connection failed'));
                 try {
                     ws.close();
                 } catch (_) {
                     /* ignore */
+                }
+            };
+
+            ws.onclose = () => {
+                if (!settled) {
+                    clearController();
+                    finish(reject, new Error('Tagging WebSocket closed before the run finished'));
                 }
             };
 
@@ -289,7 +308,15 @@ export const api = {
     // Face tagging
     faceStatus: () => request('GET', '/api/face/status'),
 
+    faceSessionStatus: () => request('GET', '/api/face/session/status'),
+
     faceProviders: () => request('GET', '/api/face/providers'),
+
+    faceListModels: () => request('GET', '/api/face/models'),
+
+    faceVerifyModels: () => request('POST', '/api/face/models/verify'),
+
+    faceDownloadModel: () => request('POST', '/api/face/models/download'),
 
     faceLoadModel: () => request('POST', '/api/face/models/load'),
 
@@ -319,6 +346,12 @@ export const api = {
         };
 
         const done = new Promise((resolve, reject) => {
+            let settled = false;
+            const finish = (fn, value) => {
+                if (settled) return;
+                settled = true;
+                fn(value);
+            };
             ws.onmessage = (ev) => {
                 let msg;
                 try {
@@ -326,26 +359,38 @@ export const api = {
                 } catch {
                     return;
                 }
+                if (msg.type === 'started') {
+                    callbacks.onStarted?.(msg);
+                }
                 if (msg.type === 'progress') {
                     callbacks.onProgress?.(msg);
                 }
+                if (msg.type === 'stopping') {
+                    callbacks.onStopping?.(msg);
+                }
+                if (msg.type === 'server_shutting_down') {
+                    callbacks.onServerShuttingDown?.(msg);
+                }
                 if (msg.type === 'error') {
-                    reject(new Error(msg.error || 'Face WebSocket error'));
+                    finish(reject, new Error(msg.error || 'Face WebSocket error'));
                     ws.close();
                     return;
                 }
                 if (msg.type === 'complete' || msg.type === 'stopped') {
-                    resolve(msg);
+                    finish(resolve, msg);
                     ws.close();
                 }
             };
             ws.onerror = () => {
-                reject(new Error('Face WebSocket connection failed'));
+                finish(reject, new Error('Face WebSocket connection failed'));
                 try {
                     ws.close();
                 } catch (_) {
                     /* ignore */
                 }
+            };
+            ws.onclose = () => {
+                finish(reject, new Error('Face WebSocket closed before the run finished'));
             };
             ws.onopen = () => {
                 ws.send(JSON.stringify(body));

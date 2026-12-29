@@ -62,6 +62,29 @@ async def test_tag_files_returns_formatted_tags(test_config, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_tag_files_predict_emits_heartbeat_progress(test_config):
+    service = TaggingService.get_instance(test_config)
+    service._loaded_model = test_config.default_model
+    service.engine.session = object()
+    service.engine._active_providers = ["CPUExecutionProvider"]
+    heartbeats: list[dict] = []
+
+    async def progress_cb(payload: dict) -> None:
+        heartbeats.append(payload)
+
+    def fake_predict(images, general_threshold, character_threshold):
+        return [
+            {"general_tags": {}, "character_tags": {}, "rating_tags": {}}
+            for _ in images
+        ]
+
+    service.engine.predict = fake_predict
+    client = FakeHydrus([1])
+    await service.tag_files(client, [1], 0.35, 0.85, progress_cb=progress_cb)
+    assert any(h.get("phase") == "predict" and h.get("heartbeat") for h in heartbeats)
+
+
+@pytest.mark.asyncio
 async def test_tag_files_batch_size_override(test_config):
     test_config.batch_size = 10
     service = TaggingService.get_instance(test_config)
@@ -451,3 +474,18 @@ async def test_tag_files_dedupe_stale_wd_markers_in_formatted_list(
     assert results[0]["wd_stale_markers_removed"] == 1
     assert results[0]["tags"][-1] == "wd14:wd-vit-tagger-v3"
     assert "wd14:other-model" not in results[0]["tags"]
+
+
+@pytest.mark.asyncio
+async def test_tag_files_reraises_hydrus_transport_error(test_config):
+    import httpx
+
+    service = TaggingService.get_instance(test_config)
+    service._loaded_model = test_config.default_model
+
+    class DownHydrus(FakeHydrus):
+        async def get_file(self, file_id: int):
+            raise httpx.ConnectError("hydrus unreachable")
+
+    with pytest.raises(httpx.ConnectError):
+        await service.tag_files(DownHydrus([1]), [1], 0.35, 0.85, batch_size=4)

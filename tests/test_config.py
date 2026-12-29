@@ -225,3 +225,93 @@ def test_hydrus_api_url_docker_custom_host_unchanged(monkeypatch):
     cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://192.168.1.50:45869")
     out = config_module.apply_runtime_config_overrides(cfg)
     assert out.hydrus_api_url == "http://192.168.1.50:45869"
+
+
+def test_use_gpu_env_override_true(monkeypatch):
+    monkeypatch.setenv("WD_TAGGER_USE_GPU", "true")
+    cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://x", use_gpu=False)
+    out = config_module.apply_runtime_config_overrides(cfg)
+    assert out.use_gpu is True
+
+
+def test_use_gpu_env_override_false(monkeypatch):
+    monkeypatch.setenv("WD_TAGGER_USE_GPU", "0")
+    cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://x", use_gpu=True)
+    out = config_module.apply_runtime_config_overrides(cfg)
+    assert out.use_gpu is False
+
+
+def test_use_gpu_env_unset_leaves_config(monkeypatch):
+    monkeypatch.delenv("WD_TAGGER_USE_GPU", raising=False)
+    cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://x", use_gpu=False)
+    out = config_module.apply_runtime_config_overrides(cfg)
+    assert out.use_gpu is False
+
+
+def test_gpu_backend_env_override(monkeypatch):
+    monkeypatch.setenv("WD_TAGGER_GPU_BACKEND", "rocm")
+    cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://x", gpu_backend="auto")
+    out = config_module.apply_runtime_config_overrides(cfg)
+    assert out.gpu_backend == "rocm"
+
+
+def test_docker_loopback_remap_runs_even_with_gpu_backend_env(monkeypatch):
+    monkeypatch.delenv("HYDRUS_API_URL", raising=False)
+    monkeypatch.setenv("WD_TAGGER_GPU_BACKEND", "auto")
+    monkeypatch.setattr(config_module, "_running_in_docker", lambda: True)
+    cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://localhost:45869")
+    out = config_module.apply_runtime_config_overrides(cfg)
+    assert out.hydrus_api_url == "http://host.docker.internal:45869"
+
+
+def test_hydrus_api_url_env_not_clobbered_by_docker_remap(monkeypatch):
+    monkeypatch.setenv("HYDRUS_API_URL", "http://127.0.0.1:49999")
+    monkeypatch.delenv("WD_TAGGER_GPU_BACKEND", raising=False)
+    monkeypatch.setattr(config_module, "_running_in_docker", lambda: True)
+    cfg = AppConfig(hydrus_api_key="k", hydrus_api_url="http://localhost:45869")
+    out = config_module.apply_runtime_config_overrides(cfg)
+    assert out.hydrus_api_url == "http://127.0.0.1:49999"
+
+
+def test_hydrus_web_url_rejects_empty_host():
+    with pytest.raises(ValidationError):
+        AppConfig(hydrus_web_url="http://")
+    with pytest.raises(ValidationError):
+        AppConfig(hydrus_web_url="https://")
+
+
+def test_load_config_does_not_bake_env_overrides_into_persisted_config(tmp_path, monkeypatch):
+    import importlib
+    import backend.routes.config_routes as config_routes
+    from fastapi.testclient import TestClient
+
+    raw = AppConfig(
+        models_dir=str(tmp_path / "models"),
+        hydrus_api_key="k",
+        hydrus_api_url="http://localhost:45869",
+        hydrus_web_url="",
+    )
+    saved: list[AppConfig] = []
+    monkeypatch.setenv("HYDRUS_WEB_URL", "http://127.0.0.1:8080")
+    monkeypatch.setattr(config_routes, "get_persisted_config", lambda: raw)
+    monkeypatch.setattr(config_routes, "get_config", lambda: config_module.apply_runtime_config_overrides(raw))
+    monkeypatch.setattr(config_routes, "save_config", lambda c: (saved.append(c), True)[1])
+
+    from backend.app import app
+
+    c = TestClient(app)
+    assert c.get("/api/config").json()["config"]["hydrus_web_url"] == "http://127.0.0.1:8080"
+    r = c.patch("/api/config", json={"batch_size": 12})
+    assert r.json()["success"] is True
+    assert saved and saved[-1].batch_size == 12
+    assert saved[-1].hydrus_web_url == ""
+
+    fresh_mod = importlib.import_module("backend.config")
+    monkeypatch.setattr(fresh_mod, "_config", raw)
+    assert fresh_mod.apply_runtime_config_overrides(raw).hydrus_web_url == "http://127.0.0.1:8080"
+
+
+def test_test_config_fixture_isolates_face_db_to_tmp(test_config, tmp_path):
+    assert test_config.face_embeddings_db_path.startswith(str(tmp_path))
+    assert test_config.face_models_dir.startswith(str(tmp_path))
+    assert test_config.ort_profile_dir.startswith(str(tmp_path))

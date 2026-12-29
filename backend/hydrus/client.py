@@ -31,6 +31,15 @@ async def invalidate_hydrus_client_pool() -> None:
     await aclose_all_hydrus_clients()
 
 
+async def evict_hydrus_client(api_url: str, access_key: str) -> None:
+    """Remove and close a single pooled client (e.g. failed credential probe)."""
+    key = (api_url.rstrip("/"), access_key)
+    async with _pool_lock:
+        client = _client_pool.pop(key, None)
+    if client is not None:
+        await client.aclose()
+
+
 class HydrusClient:
     def __init__(self, api_url: str, access_key: str):
         self.api_url = api_url.rstrip("/")
@@ -123,6 +132,12 @@ class HydrusClient:
         data = resp.json()
         return data.get("metadata", [])
 
+    async def get_file_metadata_by_hashes(self, hashes: list[str]) -> list[dict]:
+        params = {"hashes": json.dumps(hashes)}
+        resp = await self._get("/get_files/file_metadata", params=params)
+        data = resp.json()
+        return data.get("metadata", [])
+
     async def get_thumbnail(self, file_id: int) -> tuple[bytes, str]:
         resp = await self._get(
             "/get_files/thumbnail",
@@ -162,7 +177,7 @@ class HydrusClient:
         service_key: str,
         *,
         add_tags: list[str],
-        remove_tags: list[str],
+        remove_tags: list[str] | None = None,
     ) -> None:
         actions: dict[str, list[str]] = {}
         if add_tags:

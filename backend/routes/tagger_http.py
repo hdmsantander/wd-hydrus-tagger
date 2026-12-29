@@ -61,7 +61,7 @@ async def list_models():
     config = get_config()
     manager = _get_model_manager()
     service = TaggingService.get_instance(config)
-    models = manager.list_models()
+    models = await asyncio.to_thread(manager.list_models)
     loaded = service._loaded_model
     for m in models:
         m["loaded_in_memory"] = m["name"] == loaded
@@ -69,6 +69,7 @@ async def list_models():
         "success": True,
         "models": models,
         "loaded_model": loaded,
+        "active_provider": service.engine.active_provider if service.engine.session else None,
         "default_model": config.default_model,
     }
 
@@ -103,9 +104,9 @@ async def verify_models(body: VerifyModelsRequest | None = None):
             n = str(raw_name).strip()
             if n not in SUPPORTED_MODELS:
                 return {"success": False, "error": f"Unknown model: {n}"}
-            results = [manager.verify_model(n, check_remote=check_remote)]
+            results = [await asyncio.to_thread(manager.verify_model, n, check_remote=check_remote)]
         else:
-            results = manager.verify_all(check_remote=check_remote)
+            results = await asyncio.to_thread(manager.verify_all, check_remote=check_remote)
         log.info(
             "models_verify check_remote=%s count=%s ok_count=%s",
             check_remote,

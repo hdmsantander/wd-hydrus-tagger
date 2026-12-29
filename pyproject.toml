@@ -7,7 +7,7 @@ include = ["backend*"]
 
 [project]
 name = "wd-hydrus-tagger"
-version = "0.1.0"
+version = "0.2.0"
 description = "WD14 Tagger integration for Hydrus Network via Web UI"
 requires-python = ">=3.10"
 dependencies = [
@@ -21,7 +21,6 @@ dependencies = [
     "numpy>=1.26",
     "huggingface-hub>=0.26",
     "websockets>=13.0",
-    "orjson>=3.9",
     "prometheus-fastapi-instrumentator>=7.0.0",
 ]
 
@@ -40,7 +39,6 @@ face = [
 # Linux: faster asyncio event loop for Hydrus I/O + WebSockets (no effect on Windows/macOS).
 perf = ["uvloop>=0.21; sys_platform == 'linux'"]
 dev = [
-    "httpx>=0.28",
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "pytest-cov>=5.0",

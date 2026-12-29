@@ -153,3 +153,43 @@ def test_get_services_hydrus_error(monkeypatch, tmp_path):
     assert r.status_code == 200
     assert r.json()["success"] is False
     assert "unavailable" in r.json()["error"]
+
+
+def test_connection_test_missing_key_and_read_only_warning(monkeypatch, tmp_path):
+    cfg_empty = AppConfig(
+        models_dir=str(tmp_path / "models"),
+        hydrus_api_key="",
+        hydrus_api_url="http://h.test",
+    )
+    monkeypatch.setattr(config_module, "_config", cfg_empty)
+    monkeypatch.setattr(connection_routes, "get_config", lambda: cfg_empty)
+
+    from backend.app import app
+
+    with TestClient(app) as client:
+        r = client.post("/api/connection/test", json={})
+    assert r.json()["success"] is False
+
+    cfg = AppConfig(
+        models_dir=str(tmp_path / "models"),
+        hydrus_api_key="k",
+        hydrus_api_url="http://h.test",
+    )
+    monkeypatch.setattr(config_module, "_config", cfg)
+    monkeypatch.setattr(connection_routes, "get_config", lambda: cfg)
+    monkeypatch.setattr(connection_routes, "get_persisted_config", lambda: cfg)
+    monkeypatch.setattr(connection_routes, "save_config", lambda _c: False)
+
+    class OkHydrus:
+        def __init__(self, *a, **k):
+            pass
+
+        verify_access_key = AsyncMock(return_value={"ok": True})
+
+    monkeypatch.setattr(connection_routes, "HydrusClient", OkHydrus)
+    with TestClient(app) as client:
+        r2 = client.post("/api/connection/test", json={"url": "http://new.test", "api_key": "new-k"})
+    body = r2.json()
+    assert body["success"] is True
+    assert body["persisted"] is False
+    assert "read-only" in body["warning"].lower()

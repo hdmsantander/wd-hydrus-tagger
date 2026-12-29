@@ -29,9 +29,12 @@ def tmp_models_dir(tmp_path):
 
 
 @pytest.fixture
-def test_config(tmp_models_dir):
+def test_config(tmp_path, tmp_models_dir):
     return AppConfig(
         models_dir=str(tmp_models_dir),
+        face_models_dir=str(tmp_path / "models" / "face"),
+        face_embeddings_db_path=str(tmp_path / "face_embeddings.db"),
+        ort_profile_dir=str(tmp_path / "ort_traces"),
         hydrus_api_key="test-key",
         hydrus_api_url="http://test.invalid",
         batch_size=4,
@@ -56,6 +59,7 @@ def isolate_config_and_service(monkeypatch, test_config):
         return config_module._config
 
     monkeypatch.setattr(config_module, "get_config", _get_config)
+    monkeypatch.setattr(config_module, "get_persisted_config", _get_config)
     monkeypatch.setattr(config_module, "load_config", lambda: config_module._config)
     TaggingService._instance = None
     FaceTaggingService._instance = None

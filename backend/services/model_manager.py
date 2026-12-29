@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 SUPPORTED_MODELS = {
     "wd-vit-tagger-v3": "SmilingWolf/wd-vit-tagger-v3",
     "wd-swinv2-tagger-v3": "SmilingWolf/wd-swinv2-tagger-v3",
+    "wd-convnext-tagger-v3": "SmilingWolf/wd-convnext-tagger-v3",
     "wd-vit-large-tagger-v3": "SmilingWolf/wd-vit-large-tagger-v3",
     "wd-eva02-large-tagger-v3": "SmilingWolf/wd-eva02-large-tagger-v3",
 }
@@ -243,8 +244,8 @@ class ModelManager:
     def verify_all(self, *, check_remote: bool = False) -> list[ModelVerifyResult]:
         return [self.verify_model(n, check_remote=check_remote) for n in SUPPORTED_MODELS]
 
-    def download_model(self, name: str) -> Path:
-        """Download required files from HuggingFace Hub; skip files already on disk."""
+    def download_model(self, name: str, *, force: bool = False) -> Path:
+        """Download required files from HuggingFace Hub; skip existing files unless ``force=True``."""
         if name not in SUPPORTED_MODELS:
             raise ValueError(f"Unknown model: {name}. Available: {list(SUPPORTED_MODELS.keys())}")
 
@@ -258,13 +259,21 @@ class ModelManager:
             for filename in REQUIRED_FILES:
                 dest = model_dir / filename
                 if dest.exists():
-                    log.debug(
-                        "model_hf_skip_existing file=%s model=%s bytes=%s",
+                    if not force:
+                        log.debug(
+                            "model_hf_skip_existing file=%s model=%s bytes=%s",
+                            filename,
+                            name,
+                            dest.stat().st_size,
+                        )
+                        continue
+                    log.info(
+                        "model_hf_force_redownload removing_existing file=%s model=%s bytes=%s",
                         filename,
                         name,
                         dest.stat().st_size,
                     )
-                    continue
+                    dest.unlink(missing_ok=True)
                 log.info("model_hf_download start file=%s repo=%s dest_dir=%s", filename, repo, model_dir)
                 hf_hub_download(
                     repo_id=repo,

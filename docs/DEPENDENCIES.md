@@ -2,7 +2,7 @@
 
 This document describes **direct** dependencies, **how the app uses them**, and **how to maintain** versions. The canonical list is **`[project.dependencies]`** in `pyproject.toml` (mirrored in `requirements.txt` for `pip install -r` workflows).
 
-_Last reviewed: 2026-03 — PyPI “latest” matched the versions below on a clean `pip install -e ".[dev]"`; re-check periodically with the commands in [Maintenance](#maintenance)._
+_Last reviewed: 2026-03 — PyPI “latest” matched the versions below on a clean `pip install -e ".[dev]"`; re-check periodically with the commands in [Maintenance](#maintenance). For what data leaves your machine at runtime, see **[PRIVACY.md](PRIVACY.md)**._
 
 ## Runtime (`pip install -e .`)
 
@@ -18,16 +18,18 @@ _Last reviewed: 2026-03 — PyPI “latest” matched the versions below on a cl
 | **numpy** | Batch tensors for ONNX I/O. NumPy **1.26+** and **2.x** are supported by current ONNX Runtime builds; floors stay flexible for older distros. |
 | **huggingface-hub** | Download / cache models under `models_dir` (`backend/services/model_manager.py`). |
 | **websockets** | Declared explicitly so WebSocket protocol handling stays within a tested range; **uvicorn** / **Starlette** also depend on **websockets** transitively. |
+| **prometheus-fastapi-instrumentator** | Exposes Prometheus HTTP metrics at `/metrics` (`backend/app.py`). |
 
 ### Optional extras
 
+- **`[face]`** — `opencv-python-headless`, `insightface`, `scikit-learn` (required for `/api/face`; included in Docker image).
 - **`[gpu]`** — `onnxruntime-gpu` for NVIDIA CUDA (replace CPU `onnxruntime`; do not install both).
-- **AMD GPU (manual):** Linux — `pip install -e ".[rocm]"` and `gpu_backend: rocm`; Windows — `pip install -e ".[directml]"` and `gpu_backend: directml`. Set `use_gpu: true`. See `docs/FACE_TAGGING.md`.
+- **AMD GPU (manual):** Linux — `pip install -e ".[rocm]"` **or** AMD `onnxruntime-migraphx` from `https://repo.radeon.com/rocm/manylinux/` (ROCm 7.2.x), then `gpu_backend: rocm`; Windows — `pip install -e ".[directml]"` and `gpu_backend: directml`. Set `use_gpu: true` (Docker: `WD_TAGGER_USE_GPU=true`). See `docs/FACE_TAGGING.md`.
 - **`[perf]`** (Linux) — **`uvloop`** for a faster event loop (`backend/runtime_linux.py`, `run.py` / `backend.app:main`).
 
 ### Dev (`pip install -e ".[dev]"`)
 
-**pytest**, **pytest-asyncio**, **pytest-cov**, **ruff** — test runner, coverage, and lint (`pyproject.toml` `[tool.pytest.ini_options]` / `[tool.ruff]`). **httpx** is duplicated in `[dev]` only so tools that resolve extras see a consistent floor (**`>=0.28`**, aligned with the main dependency).
+**pytest**, **pytest-asyncio**, **pytest-cov**, **ruff** — test runner, coverage, and lint (`pyproject.toml` `[tool.pytest.ini_options]` / `[tool.ruff]`).
 
 **Upgrading web stack packages:** bump **FastAPI**, **Starlette** (transitive), **Pydantic**, and **httpx** together in one change set, then run **`pytest -m full`** and skim [WARNINGS.md](WARNINGS.md) for new deprecations.
 

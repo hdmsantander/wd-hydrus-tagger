@@ -79,7 +79,8 @@
                     <label for="select-model">Model</label>
                     <select id="select-model">
                         <option value="wd-vit-tagger-v3" selected>WD ViT v3 small</option>
-                        <option value="wd-swinv2-tagger-v3">WD SwinV2 v3</option>
+                        <option value="wd-swinv2-tagger-v3">WD SwinV2 v3 (recommended ~300 MB)</option>
+                        <option value="wd-convnext-tagger-v3">WD ConvNeXt v3</option>
                         <option value="wd-vit-large-tagger-v3">WD ViT Large v3</option>
                         <option value="wd-eva02-large-tagger-v3">WD EVA02 Large v3</option>
                     </select>
@@ -108,35 +109,109 @@
 
             <section class="panel" id="panel-face" style="display:none;">
                 <h2 class="panel-title">Face tagging</h2>
+                <ol class="face-pipeline-steps" id="face-pipeline-steps" aria-label="Face tagging workflow">
+                    <li class="face-pipeline-step" data-step="detect" id="face-pipeline-step-detect">
+                        <span class="face-pipeline-step-num" aria-hidden="true">1</span>
+                        <span class="face-pipeline-step-text">Detect — embeddings + marker tag per file (<code>ai face detected</code> / <code>face not visible</code>)</span>
+                    </li>
+                    <li class="face-pipeline-step" data-step="recognize" id="face-pipeline-step-recognize">
+                        <span class="face-pipeline-step-num" aria-hidden="true">2</span>
+                        <span class="face-pipeline-step-text">Recognize — cluster faces, write <code>person:p#</code> tags to Hydrus</span>
+                    </li>
+                </ol>
+                <details class="face-hydrus-workflow" id="face-hydrus-workflow">
+                    <summary>How face tags reach Hydrus</summary>
+                    <div class="face-hydrus-workflow-body">
+                        <p>Same as <a href="https://github.com/lannashelton/hydrus-ai-taggers" target="_blank" rel="noopener noreferrer">hydrus-ai-taggers</a>: tags are written <strong>directly</strong> to the selected local tag service via the Hydrus API. There is <strong>no pending queue</strong> and no confirmation step in this app (unlike WD tagging’s results review).</p>
+                        <ul class="face-hydrus-workflow-list">
+                            <li><strong>After Detect</strong> — marker on the face tag service only.</li>
+                            <li><strong>Incremental detect</strong> — embeddings stay in SQLite; new runs skip files already in the DB or already marked in Hydrus (unless <strong>Rescan on detect</strong>).</li>
+                            <li><strong>After Recognize</strong> — clusters the <strong>entire</strong> embedding database (not just the current selection), then writes <code>person:p1</code>, … plus the recognized marker. <strong>Replace person tags</strong> (default on) overwrites previous <code>person:p#</code> in Hydrus.</li>
+                            <li><strong>Real names</strong> — in Hydrus: <em>Tags → manage tag siblings</em>, e.g. <code>person:p1</code> → <code>person:alice</code> (not done here).</li>
+                        </ul>
+                        <p class="face-hydrus-workflow-hint">Use a dedicated face tag service (e.g. “ai faces”) so markers and person tags stay separate from WD tags.</p>
+                    </div>
+                </details>
                 <p class="info-text face-panel-intro">
-                    Detect faces with InsightFace, cluster embeddings into <code>person:p#</code> tags, then map names via Hydrus tag siblings.
+                    Embeddings accumulate in the local SQLite database — detect adds new files; recognize clusters the <strong>entire</strong> database (not just the current selection). Still images only; videos are skipped.
                 </p>
-                <div id="face-db-stats" class="info-text" role="status">Loading face database…</div>
+                <div class="face-stats-grid" id="face-stats-grid" role="group" aria-label="Face database statistics">
+                    <div class="face-stat">
+                        <span class="face-stat-value" id="face-stat-faces" aria-labelledby="face-stat-faces-label">—</span>
+                        <span class="face-stat-label" id="face-stat-faces-label">Faces</span>
+                    </div>
+                    <div class="face-stat">
+                        <span class="face-stat-value" id="face-stat-persons" aria-labelledby="face-stat-persons-label">—</span>
+                        <span class="face-stat-label" id="face-stat-persons-label">Persons</span>
+                    </div>
+                    <div class="face-stat">
+                        <span class="face-stat-value" id="face-stat-unassigned" aria-labelledby="face-stat-unassigned-label">—</span>
+                        <span class="face-stat-label" id="face-stat-unassigned-label">Unassigned</span>
+                    </div>
+                    <div class="face-stat">
+                        <span class="face-stat-value" id="face-stat-files" aria-labelledby="face-stat-files-label">—</span>
+                        <span class="face-stat-label" id="face-stat-files-label">Files</span>
+                    </div>
+                </div>
+                <p id="face-db-stats" class="visually-hidden" role="status">Loading face database…</p>
+                <p id="face-model-hint" class="info-text face-model-hint" role="status"></p>
+                <p id="face-last-run-summary" class="info-text face-last-run-summary" role="status" aria-live="polite" hidden></p>
+                <p id="face-incremental-hint" class="info-text face-incremental-hint" role="status"></p>
                 <div class="form-group">
                     <label for="select-face-service">Face tag service</label>
                     <select id="select-face-service"></select>
                 </div>
-                <div class="form-group">
-                    <label for="slider-face-det">Detection threshold: <span id="val-face-det">0.60</span></label>
-                    <input type="range" id="slider-face-det" min="0.1" max="1" step="0.01" value="0.60">
+                <details class="face-incremental-options" open>
+                    <summary>Incremental options</summary>
+                    <div class="face-incremental-options-body">
+                        <p class="info-text face-options-lead">
+                            <strong>Detect</strong> appends to the embedding database and writes <code>ai face detected</code> / <code>face not visible</code> to Hydrus after each file — safe to stop and resume.
+                            <strong>Recognize</strong> always reads the full database and pushes <code>person:p#</code> tags after each clustering stage.
+                        </p>
+                        <fieldset class="face-recognize-mode-fieldset">
+                            <legend class="face-recognize-mode-legend">Recognize mode</legend>
+                            <label class="face-radio-label">
+                                <input type="radio" name="face-recognize-mode" id="face-recognize-mode-full" value="full" checked>
+                                Full recluster — regroup every face in the DB (best after adding many new detects)
+                            </label>
+                            <label class="face-radio-label">
+                                <input type="radio" name="face-recognize-mode" id="face-recognize-mode-incremental" value="incremental">
+                                Incremental refine — link only new/unassigned faces; keep existing <code>person:p#</code>
+                            </label>
+                        </fieldset>
+                        <div class="form-group face-panel-option">
+                            <label class="face-checkbox-label">
+                                <input type="checkbox" id="check-face-replace">
+                                Rescan on detect (ignore skip rules; replace embeddings for selected files)
+                            </label>
+                        </div>
+                        <div class="form-group face-panel-option">
+                            <label class="face-checkbox-label">
+                                <input type="checkbox" id="check-face-replace-person-tags" checked>
+                                Replace person tags in Hydrus on recognize (overwrite previous <code>person:p#</code>)
+                            </label>
+                        </div>
+                    </div>
+                </details>
+                <div class="face-btn-stack">
+                    <button id="btn-face-run-pipeline-selected" class="btn btn-accent btn-block" type="button" disabled>
+                        Detect + recognize (<span id="face-pipeline-selected-count">0</span>)
+                    </button>
+                    <button id="btn-face-run-pipeline-all" class="btn btn-block" type="button">Detect + recognize all search results</button>
                 </div>
-                <div class="form-group">
-                    <label for="slider-face-distance">Cluster max distance: <span id="val-face-distance">0.50</span></label>
-                    <input type="range" id="slider-face-distance" min="0.1" max="1.2" step="0.01" value="0.50">
-                </div>
-                <label class="checkbox-row">
-                    <input type="checkbox" id="check-face-replace">
-                    Replace existing embeddings for re-detect
-                </label>
-                <button type="button" id="btn-face-load-model" class="btn btn-sm btn-block">Load face model</button>
-                <button id="btn-face-detect-selected" class="btn btn-accent btn-block" disabled>
-                    Detect faces (<span id="face-selected-count">0</span>)
-                </button>
-                <button id="btn-face-detect-all" class="btn btn-block" style="margin-top:0.5rem;">Detect all search results</button>
-                <button id="btn-face-recognize" class="btn btn-primary btn-block" style="margin-top:0.5rem;">Recognize persons</button>
+                <details class="face-advanced-actions">
+                    <summary>Detect or recognize only</summary>
+                    <div class="face-advanced-actions-body">
+                        <button id="btn-face-detect-selected" class="btn btn-block" type="button" disabled>
+                            Detect faces only (<span id="face-selected-count">0</span>)
+                        </button>
+                        <button id="btn-face-detect-all" class="btn btn-block" type="button">Detect all search results</button>
+                        <button id="btn-face-recognize" class="btn btn-primary btn-block" type="button" disabled>Recognize persons only</button>
+                    </div>
+                </details>
                 <div class="face-actions-row">
-                    <button type="button" id="btn-face-reset" class="btn btn-sm">Reset assignments</button>
-                    <button type="button" id="btn-face-clean" class="btn btn-sm">Clean DB</button>
+                    <button type="button" id="btn-face-reset" class="btn btn-sm" title="Clear person:p# links; embeddings stay in the local database">Reset assignments</button>
+                    <button type="button" id="btn-face-clean" class="btn btn-sm" title="Remove embedding rows for files deleted in Hydrus">Clean DB</button>
                 </div>
             </section>
         </aside>
@@ -178,7 +253,13 @@
                 <div class="progress-card">
                     <div class="progress-title-row">
                         <h3 id="progress-title">Working…</h3>
-                        <span id="progress-activity-indicator" class="progress-activity progress-activity--load" role="status" aria-live="polite" title="Current phase">Loading</span>
+                        <div class="progress-title-badges">
+                            <span id="progress-compute-indicator" class="progress-compute" role="status" aria-live="polite" hidden>
+                                <span id="progress-compute-cpu" class="progress-compute-chip progress-compute-chip--idle">CPU</span>
+                                <span id="progress-compute-gpu" class="progress-compute-chip progress-compute-chip--idle">GPU</span>
+                            </span>
+                            <span id="progress-activity-indicator" class="progress-activity progress-activity--load" role="status" aria-live="polite" title="Current phase">Loading</span>
+                        </div>
                     </div>
                     <div id="progress-detail" class="progress-detail"></div>
                     <div id="progress-stats" class="progress-stats" aria-live="polite"></div>
@@ -258,13 +339,26 @@
                 </div>
                 <div id="model-list" class="model-list"></div>
 
+                <h3 class="settings-subhead">Face models</h3>
+                <p class="info-text settings-hint">
+                    InsightFace <code>buffalo_l</code> is stored under <code>models/face</code> (same disk-cache check as WD: required ONNX files present and large enough). First download is from InsightFace GitHub releases.
+                </p>
+                <p id="face-model-status-summary" class="info-text" style="margin:0 0 0.5rem 0;"></p>
+                <div class="model-toolbar model-toolbar-row">
+                    <button type="button" id="btn-refresh-face-models" class="btn btn-sm">Refresh face model</button>
+                    <button type="button" id="btn-verify-face-model" class="btn btn-sm">Verify cached face model</button>
+                    <button type="button" id="btn-load-face-model" class="btn btn-sm">Load into memory</button>
+                </div>
+                <div id="face-model-list" class="model-list"></div>
+
                 <h3 class="settings-subhead">Defaults</h3>
                 <p class="info-text settings-hint">Saved to <code>config.yaml</code>. The Tagger panel uses the default model until you pick another.</p>
                 <div class="form-group">
                     <label for="select-settings-default-model">Default model</label>
                     <select id="select-settings-default-model">
                         <option value="wd-vit-tagger-v3" selected>WD ViT v3 small</option>
-                        <option value="wd-swinv2-tagger-v3">WD SwinV2 v3</option>
+                        <option value="wd-swinv2-tagger-v3">WD SwinV2 v3 (recommended ~300 MB)</option>
+                        <option value="wd-convnext-tagger-v3">WD ConvNeXt v3</option>
                         <option value="wd-vit-large-tagger-v3">WD ViT Large v3</option>
                         <option value="wd-eva02-large-tagger-v3">WD EVA02 Large v3</option>
                     </select>
@@ -276,7 +370,7 @@
                 <div class="form-group">
                     <label for="input-hydrus-web-url">Hydrus web URL (optional)</label>
                     <input type="url" id="input-hydrus-web-url" placeholder="e.g. http://127.0.0.1:8080" autocomplete="off" title="floogulinc/hydrus-web base URL. When set, the gallery and image viewer show a link to open the library UI in a new tab.">
-                    <p class="info-text settings-hint" style="margin-top:0.35rem;margin-bottom:0;">Leave empty to hide. Use the same host your browser can reach (e.g. Docker compose <code>--profile hydrus-web</code> on port 8080).</p>
+                    <p class="info-text settings-hint" style="margin-top:0.35rem;margin-bottom:0;">Leave empty to hide. Use the standalone <code>hydrus-web</code> service URL reachable by your browser (e.g. <code>http://127.0.0.1:8080</code>).</p>
                 </div>
 
                 <h3 class="settings-subhead">Tag prefixes</h3>
@@ -325,6 +419,16 @@
                         <input type="checkbox" id="check-gpu"> Use GPU (CUDA / ROCm / DirectML)
                     </label>
                 </div>
+                <div class="form-group">
+                    <label for="select-gpu-backend">GPU backend</label>
+                    <select id="select-gpu-backend">
+                        <option value="auto" selected>Auto (CUDA → ROCm → DirectML)</option>
+                        <option value="cuda">CUDA (NVIDIA)</option>
+                        <option value="rocm">ROCm / MIGraphX (AMD Linux)</option>
+                        <option value="directml">DirectML (Windows)</option>
+                        <option value="cpu">CPU only</option>
+                    </select>
+                </div>
 
                 <details class="settings-details">
                     <summary class="settings-details-summary">Automatic server tagging configuration</summary>
@@ -349,9 +453,9 @@
                 </details>
 
                 <details class="settings-details">
-                    <summary class="settings-details-summary">Session auto-tune (Tag all)</summary>
+                    <summary class="settings-details-summary">Session auto-tune (Tag all, session-only)</summary>
                     <p class="info-text settings-hint">
-                        <strong>Tag all only.</strong> After warm-up, the server searches batch size, Hydrus parallelism, and optionally ONNX CPU intra-op threads (one phase at a time).
+                        <strong>Session-only (not saved to <code>config.yaml</code>). Tag all only.</strong> After warm-up, the server searches batch size, Hydrus parallelism, and optionally ONNX CPU intra-op threads (one phase at a time).
                         This is online measurement over discrete knobs — not ML training. When auto-tune is enabled, the progress panel always includes the performance timing overlay for each batch.
                     </p>
                     <div class="form-group">
@@ -444,6 +548,58 @@
                     <input type="text" id="input-wd-marker-prefix" placeholder="wd14:">
                 </div>
 
+                <h3 class="settings-subhead">Face tagging</h3>
+                <p class="info-text settings-hint">
+                    Saved to <code>config.yaml</code>. Detection and cluster sliders apply to the next Face tagging run. Marker strings must match what you already applied if you want skip-if-detected to work.
+                </p>
+                <div class="form-group">
+                    <label for="slider-face-det">Detection threshold: <span id="val-face-det">0.60</span></label>
+                    <input type="range" id="slider-face-det" min="0.1" max="1" step="0.01" value="0.60">
+                </div>
+                <div class="form-group">
+                    <label for="slider-face-distance">Cluster max distance: <span id="val-face-distance">0.50</span></label>
+                    <input type="range" id="slider-face-distance" min="0.1" max="1.2" step="0.01" value="0.50">
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="check-face-skip-detected" checked>
+                        Skip files already marked detected / not visible
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="check-face-skip-in-db" checked>
+                        Skip files already in the embedding database (incremental detect)
+                    </label>
+                </div>
+                <p class="info-text settings-hint" style="margin-top:0;">
+                    Per-run rescan: enable <strong>Rescan on detect</strong> in the Face tagging panel before Detect.
+                </p>
+                <div class="form-group">
+                    <label for="input-face-target-service">Face tag service name (empty = default tag service)</label>
+                    <input type="text" id="input-face-target-service" placeholder="e.g. local tags" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="input-face-person-prefix">Person tag prefix</label>
+                    <input type="text" id="input-face-person-prefix" value="person:" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="input-face-marker-detected">Detected marker tag</label>
+                    <input type="text" id="input-face-marker-detected" value="ai face detected" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="input-face-marker-not-visible">Not visible marker tag</label>
+                    <input type="text" id="input-face-marker-not-visible" value="face not visible" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="input-face-marker-recognized">Recognized marker tag</label>
+                    <input type="text" id="input-face-marker-recognized" value="face ai generated tags" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="input-face-video-frames">Video frames to sample (reserved — videos currently skipped)</label>
+                    <input type="number" id="input-face-video-frames" min="1" max="120" step="1" value="30">
+                </div>
+
                 <h3 class="settings-subhead">Apply all tags (HTTP)</h3>
                 <p class="info-text settings-hint">Chunk size for “Apply all tags to Hydrus” on the results screen (server splits large requests). Separate from Write to Hydrus every N in Automatic server tagging.</p>
                 <div class="form-group">
@@ -511,7 +667,7 @@
                             </button>
                         </div>
                         <div class="image-viewer-toolbar-cluster image-viewer-toolbar-cluster--nav" aria-label="File navigation">
-                            <button type="button" id="btn-viewer-hydrus-web" class="btn btn-sm" style="display:none;" title="Open Hydrus web (library UI) in a new tab" aria-label="Open Hydrus web in a new tab">Hydrus web</button>
+                            <a id="btn-viewer-hydrus-web" class="btn btn-sm" style="display:none;" target="_blank" rel="noopener noreferrer" title="Open Hydrus web (library UI) in a new tab" aria-label="Open Hydrus web in a new tab">Hydrus web</a>
                             <button type="button" id="btn-viewer-nav-scope" class="btn btn-sm btn-viewer-nav-scope" style="display:none;" aria-pressed="true" title="Selection navigation on: loop selected images. Click for full gallery search order." aria-label="Toggle selection vs full gallery navigation">
                                 <svg class="btn-viewer-nav-scope-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
                                     <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>

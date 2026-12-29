@@ -82,6 +82,19 @@ def _env_truthy(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _env_optional_bool(name: str) -> bool | None:
+    """Parse a tri-state env flag: True / False / unset (None)."""
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return None
+    v = str(raw).strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    if v in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
 def _allow_tmp_models_dir_env() -> bool:
     return _env_truthy("WD_TAGGER_ALLOW_TMP_MODELS_DIR")
 
@@ -115,14 +128,17 @@ def apply_runtime_config_overrides(config: AppConfig) -> AppConfig:
     if api_env:
         validated = AppConfig.model_validate({**config.model_dump(), "hydrus_api_url": api_env})
         updates["hydrus_api_url"] = validated.hydrus_api_url
-    gpu_env = os.environ.get("WD_TAGGER_GPU_BACKEND", "").strip()
-    if gpu_env:
-        validated = AppConfig.model_validate({**config.model_dump(), "gpu_backend": gpu_env})
-        updates["gpu_backend"] = validated.gpu_backend
     elif _running_in_docker():
         remapped = _docker_host_gateway_hydrus_url(config.hydrus_api_url)
         if remapped != config.hydrus_api_url:
             updates["hydrus_api_url"] = remapped
+    gpu_env = os.environ.get("WD_TAGGER_GPU_BACKEND", "").strip()
+    if gpu_env:
+        validated = AppConfig.model_validate({**config.model_dump(), "gpu_backend": gpu_env})
+        updates["gpu_backend"] = validated.gpu_backend
+    use_gpu_env = _env_optional_bool("WD_TAGGER_USE_GPU")
+    if use_gpu_env is not None:
+        updates["use_gpu"] = use_gpu_env
     if updates:
         return config.model_copy(update=updates)
     return config
@@ -202,7 +218,7 @@ class AppConfig(BaseModel):
     # --- AI face detection & unsupervised person tagging (InsightFace buffalo_l) ---
     face_model_pack: str = "buffalo_l"
     face_models_dir: str = "./models/face"
-    face_embeddings_db_path: str = "./face_embeddings.db"
+    face_embeddings_db_path: str = "./face_data/face_embeddings.db"
     face_det_threshold: float = Field(default=0.6, ge=0.1, le=1.0)
     face_target_tag_service: str = ""
     face_marker_detected: str = "ai face detected"
@@ -210,11 +226,16 @@ class AppConfig(BaseModel):
     face_marker_recognized: str = "face ai generated tags"
     face_person_tag_prefix: str = "person:"
     face_skip_if_detected: bool = True
+    # Skip detect inference when embeddings for this file hash already exist in the local DB.
+    face_skip_if_in_db: bool = True
     face_recognition_max_distance: float = Field(default=0.5, ge=0.05, le=2.0)
     face_recognition_min_faces: int = Field(default=3, ge=1, le=100)
     face_recognition_stages: list[int] = Field(default_factory=lambda: [20, 5, 3, 1])
     face_recognition_distance_method: str = "cosine_similarity"
     face_video_frame_count: int = Field(default=30, ge=1, le=120)
+    # GPU InsightFace load: abandon hung MIGraphX/CUDA compile after this many seconds and retry CPU.
+    face_model_load_timeout_seconds: float = Field(default=300.0, ge=30.0, le=900.0)
+    face_inference_timeout_seconds: float = Field(default=300.0, ge=30.0, le=900.0)
 
     general_threshold: float = 0.35
     character_threshold: float = 0.85
@@ -278,6 +299,9 @@ class AppConfig(BaseModel):
             return ""
         if not (s.startswith("http://") or s.startswith("https://")):
             raise ValueError("hydrus_web_url must be empty or start with http:// or https://")
+        parsed = urlparse(s)
+        if not parsed.netloc:
+            raise ValueError("hydrus_web_url must include a valid host (e.g. http://127.0.0.1:8080)")
         return s.rstrip("/")
 
     batch_size: int = Field(default=8, ge=1, le=256)
@@ -382,7 +406,7 @@ def config_example_yaml_path() -> Path:
 def load_config() -> AppConfig:
     global _config
     if _config is not None:
-        return _config
+        return apply_runtime_config_overrides(_config)
 
     cfg_path = config_yaml_path()
     ex_path = config_example_yaml_path()
@@ -397,7 +421,6 @@ def load_config() -> AppConfig:
 
     _config = AppConfig(**data)
     _config = _config.model_copy(update={"models_dir": stable_models_dir_for_config(_config.models_dir)})
-    _config = apply_runtime_config_overrides(_config)
     md = str(_config.models_dir).replace("\\", "/").lower()
     if _allow_tmp_models_dir_env() and ("pytest" in md or "/tmp/pytest" in md):
         warnings.warn(
@@ -406,6 +429,14 @@ def load_config() -> AppConfig:
             UserWarning,
             stacklevel=2,
         )
+    return apply_runtime_config_overrides(_config)
+
+
+def get_persisted_config() -> AppConfig:
+    """Return the raw loaded/saved config without runtime env overrides baked in."""
+    global _config
+    if _config is None:
+        load_config()
     return _config
 
 

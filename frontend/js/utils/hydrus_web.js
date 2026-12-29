@@ -22,6 +22,12 @@ export function hydrusWebLibraryUrl(baseRaw) {
     const base = String(baseRaw || '').trim();
     if (!base) return '';
     try {
+        const parsed = new URL(base);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+        const cleanPath = parsed.pathname.replace(/\/+$/, '');
+        if (cleanPath.endsWith('/pages')) {
+            return `${parsed.origin}${cleanPath}${parsed.search}`;
+        }
         return new URL('pages', base.endsWith('/') ? base : `${base}/`).href;
     } catch {
         return '';

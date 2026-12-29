@@ -86,6 +86,24 @@ def test_resolve_ort_providers_rocm_backend_prefers_migraphx_when_rocm_ep_missin
         ]
 
 
+def test_resolve_ort_providers_use_gpu_false_overrides_explicit_backend():
+    avail = ["MIGraphXExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"]
+    with patch("backend.tagger.ort_providers.available_ort_providers", return_value=avail):
+        assert resolve_ort_providers(use_gpu=False, gpu_backend="rocm") == ["CPUExecutionProvider"]
+        assert resolve_ort_providers(use_gpu=False, gpu_backend="cuda") == ["CPUExecutionProvider"]
+
+
+def test_resolve_ort_providers_missing_requested_backend_falls_back_to_cpu():
+    with patch("backend.tagger.ort_providers.available_ort_providers", return_value=["CPUExecutionProvider"]):
+        assert resolve_ort_providers(use_gpu=True, gpu_backend="cuda") == ["CPUExecutionProvider"]
+        assert resolve_ort_providers(use_gpu=True, gpu_backend="auto", platform="linux") == ["CPUExecutionProvider"]
+
+
+def test_gpu_config_error_message_win32_and_other():
+    assert "directml" in gpu_config_error_message("win32").lower()
+    assert "use_gpu" in gpu_config_error_message("darwin")
+
+
 def test_available_gpu_providers_respects_platform():
     avail = ["DmlExecutionProvider", "MIGraphXExecutionProvider", "CPUExecutionProvider"]
     with patch("backend.tagger.ort_providers.available_ort_providers", return_value=avail):

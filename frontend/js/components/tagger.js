@@ -11,14 +11,16 @@ import {
     hideProgress,
     updateProgress,
     setProgressActivityPhase,
+    setProgressComputeActivity,
     setProgressControlMode,
     requestProgressFrame,
     syncTrainingProgressBar,
 } from './progress.js';
-import { expectServerShutdownSoon } from '../server_offline.js';
+import { expectServerShutdownSoon, isOfflineScreenShown } from '../server_offline.js';
 import { syncIncrementalHydrusApplyEveryVisibility } from './settings.js';
 import {
     formatCalibrationOneLine,
+    formatComputeDeviceLine,
     formatPerfTuningSummary,
     syncProgressLearningLine,
     syncProgressPerfElement,
@@ -180,6 +182,32 @@ function isControllerTab() {
     }
 }
 
+function syncComputeFromMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.active_provider == null && msg.compute_device == null && msg.compute_activity == null) {
+        return;
+    }
+    setProgressComputeActivity({
+        useGpu: Boolean(msg.use_gpu),
+        computeDevice: msg.compute_device || 'cpu',
+        computeActivity: msg.compute_activity || msg.compute_device || 'cpu',
+        activeProvider: msg.active_provider || '',
+        gpuBackend: msg.gpu_backend || 'auto',
+    });
+}
+
+function computeFieldsFromMessage(msg) {
+    if (!msg || typeof msg !== 'object') return {};
+    if (msg.active_provider == null && msg.compute_device == null) return {};
+    return {
+        useGpu: Boolean(msg.use_gpu),
+        computeDevice: msg.compute_device,
+        activeProvider: msg.active_provider,
+        gpuBackend: msg.gpu_backend,
+        computeActivity: msg.compute_activity,
+    };
+}
+
 function statsFromSnapshot(snap, fallbackTotal = 1) {
     if (!snap) return '';
     const total = snap.total ?? snap.total_files ?? fallbackTotal;
@@ -216,6 +244,7 @@ function statsFromSnapshot(snap, fallbackTotal = 1) {
         throughputTagsPerSec: null,
         perfTuningSummary: formatPerfTuningSummary(snap.performance_tuning),
         calibrationLine,
+        computeDeviceLine: formatComputeDeviceLine(computeFieldsFromMessage(snap)),
     });
 }
 
@@ -260,6 +289,7 @@ function applySnapshotToObserverOverlay(snap) {
         sessionAutoTune: hasTune,
         learningCalibration: Boolean(snap.calibration_phase),
     });
+    syncComputeFromMessage(snap);
 }
 
 function formatTaggingStats(s) {
@@ -308,6 +338,7 @@ function formatTaggingStats(s) {
         ? 'Marker-skip tail: processing large batches without ONNX (fast path).'
         : '';
     const lines = [batchLine];
+    if (s.computeDeviceLine) lines.push(s.computeDeviceLine);
     if (queuePlanLine) lines.push(queuePlanLine);
     if (onnxProgressLine) lines.push(onnxProgressLine);
     if (tailHint) lines.push(tailHint);
@@ -420,9 +451,9 @@ function buildResultCard(result) {
     const tagBlockChildren = [];
     if (hasStruct) {
         tagBlockChildren.push(
-            renderTagCategory('General', 'general', g),
-            renderTagCategory('Character', 'character', ch),
-            renderTagCategory('Rating', 'rating', rt),
+            renderTagCategory('General', 'general', g, result),
+            renderTagCategory('Character', 'character', ch, result),
+            renderTagCategory('Rating', 'rating', rt, result),
         );
     } else if (flat.length > 0) {
         tagBlockChildren.push(
@@ -547,7 +578,29 @@ function renderResults(results) {
     renderResultsPage();
 }
 
-function renderTagCategory(label, type, tags) {
+function _removeTagFromResultFlatList(result, type, name) {
+    if (!result || !Array.isArray(result.tags)) return;
+    const generalPrefix = $('#input-general-prefix')?.value || '';
+    const characterPrefix = $('#input-character-prefix')?.value || 'character:';
+    const ratingPrefix = $('#input-rating-prefix')?.value || 'rating:';
+    const base = String(name).replace(/_/g, ' ');
+    let candidate = base;
+    if (type === 'general') {
+        candidate = generalPrefix ? `${generalPrefix}${base}` : base;
+    } else if (type === 'character') {
+        candidate = `${characterPrefix}${base}`;
+    } else if (type === 'rating') {
+        candidate = `${ratingPrefix}${name}`;
+    }
+    const target = candidate.trim().toLowerCase();
+    const filterList = (list) => list.filter((t) => String(t).trim().toLowerCase() !== target);
+    result.tags = filterList(result.tags);
+    if (Array.isArray(result.formatted_tags)) {
+        result.formatted_tags = filterList(result.formatted_tags);
+    }
+}
+
+function renderTagCategory(label, type, tags, result = null) {
     const entries = Object.entries(tags);
     if (entries.length === 0 && type !== 'rating') return el('div');
 
@@ -564,6 +617,7 @@ function renderTagCategory(label, type, tags) {
                         onClick: (e) => {
                             e.target.closest('.tag-chip').remove();
                             delete tags[name];
+                            _removeTagFromResultFlatList(result, type, name);
                         },
                     }),
                 ])
@@ -693,8 +747,16 @@ async function runTagging(fileIds, options = {}) {
     let lastTuningState = null;
     let throughputEpochMs = null;
     let lastInMarkerSkipTail = false;
+    let lastComputeMsg = null;
 
-    const progressObserverUi = observerOverlayOpen || !isControllerTab();
+    setProgressComputeActivity({
+        useGpu: Boolean(cfg.use_gpu),
+        computeDevice: 'cpu',
+        computeActivity: 'cpu',
+        gpuBackend: cfg.gpu_backend || 'auto',
+    });
+
+    const progressObserverUi = false;
 
     const barAmounts = () =>
         resolveProgressBarCounts({
@@ -745,22 +807,27 @@ async function runTagging(fileIds, options = {}) {
                           observer: progressObserverUi,
                       })
                     : '',
+            computeDeviceLine: formatComputeDeviceLine(computeFieldsFromMessage(lastComputeMsg)),
         });
     };
 
     const armProgressUi = () => {
         requestProgressFrame(() => {
+            syncComputeFromMessage(lastComputeMsg);
             const ib = effectiveBatch;
             const binf = lastBatchInferred;
             const skipSum = lastBatchSkippedSameModelMarker + lastBatchSkippedHigherTier;
             const phase =
                 binf > 0 && skipSum >= binf ? 'marker_skip' : 'inference';
             setProgressActivityPhase(phase, {
-                titleSuffix: formatThroughputTitleSuffix(
-                    throughputEpochMs,
-                    lastProgressCurrent,
-                    lastTotalTagsWritten,
-                ),
+                titleSuffix: [
+                    formatThroughputTitleSuffix(
+                        throughputEpochMs,
+                        lastProgressCurrent,
+                        lastTotalTagsWritten,
+                    ),
+                    lastComputeMsg?.active_provider,
+                ].filter(Boolean).join(' · '),
             });
             const detail = `Inference batch: ${ib} · last run: ${binf} file(s)${
                 lastBatchSkippedMarker > 0
@@ -901,6 +968,7 @@ async function runTagging(fileIds, options = {}) {
                 lastInferTotal = msg.infer_total ?? null;
                 lastQueuePlanSkipSame = msg.skip_same_marker ?? null;
                 lastQueuePlanSkipHi = msg.skip_higher_tier ?? null;
+                lastComputeMsg = msg;
                 throughputEpochMs = throughputEpochMs ?? Date.now();
                 armProgressUi();
             },
@@ -954,6 +1022,29 @@ async function runTagging(fileIds, options = {}) {
             },
             onProgress(msg) {
                 throughputEpochMs = throughputEpochMs ?? Date.now();
+                if (msg.type === 'heartbeat' || msg.heartbeat) {
+                    requestProgressFrame(() => {
+                        if (msg.active_provider != null || msg.compute_activity != null) {
+                            lastComputeMsg = msg;
+                            syncComputeFromMessage(msg);
+                        }
+                        const phase = msg.activity_phase
+                            || (msg.phase === 'model_load' ? 'load' : 'inference');
+                        setProgressActivityPhase(phase, {
+                            titleSuffix: msg.detail || msg.active_provider || '',
+                        });
+                        const title = phase === 'load' ? 'Loading model…' : 'Tagging';
+                        const { cur: hbCur, tot: hbTot } = barAmounts();
+                        updateProgress(
+                            hbCur,
+                            hbTot,
+                            title,
+                            msg.detail || 'Working…',
+                            statsSnapshot(),
+                        );
+                    });
+                    return;
+                }
                 if (msg.tuning_state != null) lastTuningState = msg.tuning_state;
                 if (msg.calibration_phase != null) lastCalibrationPhase = msg.calibration_phase;
                 if (msg.in_marker_skip_tail != null) {
@@ -1001,6 +1092,9 @@ async function runTagging(fileIds, options = {}) {
                 }
                 if (msg.cumulative_wd_stale_markers_removed != null) {
                     lastCumulativeWdStaleMarkersRemoved = msg.cumulative_wd_stale_markers_removed;
+                }
+                if (msg.active_provider != null || msg.compute_activity != null) {
+                    lastComputeMsg = msg;
                 }
                 const ts = msg.tuning_state;
                 const approveBtn = $('#btn-tuning-approve');
@@ -1360,8 +1454,14 @@ export function initTagger() {
     const btnObs = $('#btn-observer-progress');
 
     refreshRemoteTaggingUi = async () => {
-        const r = await api.getTaggingSessionStatus();
-        if (!r.success) return;
+        if (isOfflineScreenShown()) return;
+        let r;
+        try {
+            r = await api.getTaggingSessionStatus();
+        } catch {
+            return;
+        }
+        if (!r || !r.success) return;
         const controller = isControllerTab();
         const remoteBusy = r.active && !controller;
         setState({ taggingLockedByOtherTab: remoteBusy });

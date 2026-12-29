@@ -1,5 +1,7 @@
 # Project health: maintainability, extensibility, and code quality
 
+> **Historical snapshot (pre-v0.2.0):** Some metrics and open items below (e.g., `tagger.py` split, `fail_under`, `/predict` usage) are outdated. See [UPGRADE_V0_2.md](UPGRADE_V0_2.md) for the current baseline.
+
 This document assesses **wd-hydrus-tagger** as it exists in the repository: strengths, risks, concrete issues, test posture, and comparison to adjacent tools and upstream WD tagging ecosystems.
 
 ---

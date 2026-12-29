@@ -14,13 +14,14 @@ WD Hydrus Tagger helper script.
 Usage:
   ./start.sh              Start the app (same as: run); runs requirements check first
   ./start.sh run          Start uvicorn via run.py (foreground; logs to this terminal)
-  ./start.sh check        Validate Python, dependencies, config.yaml, GPU EPs (when use_gpu), writable dirs
-  ./start.sh test         Run pytest (any pytest options). **Default:** complete suite (all tests, same as plain ``pytest``). **``test -m full``** also runs **check** first (deps + config); use ``--skip-req-check`` to skip.
+  ./start.sh check        Validate Python, dependencies, config.yaml, ONNX GPU stack (when configured), writable dirs
+  ./start.sh test         Run pytest (any pytest options). Runs **check** first unless ``--skip-req-check``
   ./start.sh log-report   Summarize logs/latest.log (cache hits, metadata lines, errors); optional path, --fail-on-error
   ./start.sh tagging-report   Write Markdown tagging session table (default: logs/latest.log); optional log path, --out FILE
   ./start.sh generate-config   Interactive config.yaml wizard (Linux only: /proc + optional nvidia-smi)
-  ./start.sh docker-run       Tagger only: docker compose up --build (foreground; add -d to detach)
-  ./start.sh docker-run-all   Tagger + hydrus-web: compose --profile hydrus-web up --build
+  ./start.sh docker-run       Tagger container: docker compose up --build (runs check first; add -d to detach)
+  ./start.sh docker-down      Stop and remove compose container (hydrus-web runs as its own separate service)
+                              AMD: auto-includes docker-compose.amd.yml when /dev/kfd exists (WD_TAGGER_DOCKER_AMD=0 to skip)
   ./start.sh --generate-config Same as generate-config (must be the first argument)
   ./start.sh help         Show this help (same: usage, -h, --help as the command word)
   ./start.sh usage        Same as help
@@ -36,9 +37,7 @@ Usage:
   **Tests:** all arguments are forwarded to pytest (markers, -k, -x, --no-cov, -q, etc.):
   ./start.sh test
   ./start.sh test --no-cov -q
-  ./start.sh test -m full
-  ./start.sh test -m full --skip-req-check
-  ./start.sh test -m core --no-cov
+  ./start.sh test -m core --skip-req-check
   ./start.sh test -o log_cli=true --log-cli-level=DEBUG
 
 Environment:
@@ -46,17 +45,16 @@ Environment:
   Uses .venv/bin/python when present, otherwise python3.
   LOG_LEVEL or WD_TAGGER_LOG_LEVEL   Default: INFO; run.py: DEBUG, INFO, WARNING, ERROR, CRITICAL, …
   WD_TAGGER_LOG_FILE                 Optional explicit log file path
-  WD_TAGGER_SKIP_REQ_CHECK=1         Skip requirements check before **run** or before **test -m full** (same as --skip-req-check)
+  WD_TAGGER_SKIP_REQ_CHECK=1         Skip requirements check (same as --skip-req-check)
 
 Requires:
   run: pip install -r requirements.txt or pip install -e .
 
-  The requirements check runs automatically before starting the server (run / default),
-  except when using --skip-req-check / WD_TAGGER_SKIP_REQ_CHECK, or when you only pass
-  run.py help flags (-h / --help) so a broken venv can still show usage. When use_gpu is
-  true in config, the check also verifies a matching ONNX GPU execution provider is installed.
-
-  test: pytest + pytest-cov (pip install -e ".[dev]"). Plain **test** runs the **complete** suite (no ``-m``); **test -m full** is the same selection plus a prior **check**.
+  The requirements check runs automatically before run, test, and docker-run
+  (except when using --skip-req-check / WD_TAGGER_SKIP_REQ_CHECK, or when you only pass
+  run.py help flags (-h / --help) so a broken venv can still show usage). The check lists
+  installed ONNX Runtime providers, validates the WD + face GPU plan when use_gpu or an
+  explicit gpu_backend is set, and warns on multiple onnxruntime wheels.
 EOF
 }
 
@@ -67,21 +65,6 @@ _wants_runpy_help() {
         case "$a" in
             -h | --help) return 0 ;;
         esac
-    done
-    return 1
-}
-
-# True if pytest argv selects marker ``full`` (``-m full`` or ``-mfull``).
-_test_args_include_m_full() {
-    local prev=""
-    for a in "$@"; do
-        if [[ "$prev" == "-m" && "$a" == "full" ]]; then
-            return 0
-        fi
-        case "$a" in
-            -mfull) return 0 ;;
-        esac
-        prev="$a"
     done
     return 1
 }
@@ -113,6 +96,14 @@ run_requirements_check() {
     if ! "$PY" "$ROOT/scripts/check_requirements.py"; then
         die "requirements check failed — fix errors above, or use pip install -r requirements.txt / pip install -e ."
     fi
+}
+
+maybe_run_requirements_check() {
+    if [[ "${SKIP_REQ_CHECK:-0}" == "1" ]]; then
+        echo "warning: skipping requirements check (WD_TAGGER_SKIP_REQ_CHECK or --skip-req-check)" >&2
+        return 0
+    fi
+    run_requirements_check
 }
 
 run_server() {
@@ -152,19 +143,69 @@ run_tagging_report() {
     "$PY" "$ROOT/scripts/analyze_tagging_log.py" "${RUN_ARGS[@]}"
 }
 
-run_tests() {
+pick_pytest() {
     if [[ -x "$ROOT/.venv/bin/pytest" ]]; then
-        if ! "$ROOT/.venv/bin/pytest" "$@"; then
-            die "tests failed (pytest exit non-zero)"
-        fi
+        echo "$ROOT/.venv/bin/pytest"
     elif "$PY" -m pytest --version >/dev/null 2>&1; then
-        if ! "$PY" -m pytest "$@"; then
-            die "tests failed (pytest exit non-zero)"
-        fi
+        echo "$PY -m pytest"
     else
         die "pytest not found. Install: pip install -e '.[dev]' (or: pip install pytest pytest-asyncio pytest-cov)"
     fi
+}
+
+run_tests() {
+    local pytest_cmd
+    pytest_cmd="$(pick_pytest)"
+    # shellcheck disable=SC2086
+    if ! $pytest_cmd "$@"; then
+        die "tests failed (pytest exit non-zero)"
+    fi
     echo "tests: OK" >&2
+}
+
+require_docker() {
+    if ! command -v docker >/dev/null 2>&1; then
+        die "Docker is not installed or not in PATH — install Docker first"
+    fi
+    if ! docker compose version >/dev/null 2>&1; then
+        die "Docker Compose plugin is not installed"
+    fi
+}
+
+# Compose files: add AMD overlay when the host has ROCm (/dev/kfd), unless WD_TAGGER_DOCKER_AMD=0.
+docker_compose() {
+    local files=(-f "$ROOT/docker-compose.yml")
+    if [[ "${WD_TAGGER_DOCKER_AMD:-}" != "0" ]]; then
+        if [[ "${WD_TAGGER_DOCKER_AMD:-}" == "1" || -e /dev/kfd ]]; then
+            if [[ -f "$ROOT/docker-compose.amd.yml" ]]; then
+                files+=(-f "$ROOT/docker-compose.amd.yml")
+                if command -v getent >/dev/null 2>&1; then
+                    if [[ -z "${VIDEO_GID:-}" ]]; then
+                        _vgid="$(getent group video | cut -d: -f3 || true)"
+                        if [[ -n "$_vgid" ]]; then
+                            export VIDEO_GID="$_vgid"
+                        fi
+                    fi
+                    if [[ -z "${RENDER_GID:-}" ]]; then
+                        _rgid="$(getent group render | cut -d: -f3 || true)"
+                        if [[ -n "$_rgid" ]]; then
+                            export RENDER_GID="$_rgid"
+                        fi
+                    fi
+                fi
+                echo "AMD GPU: using docker-compose.amd.yml (ROCm devices + onnxruntime-migraphx)." >&2
+            fi
+        fi
+    fi
+    docker compose "${files[@]}" "$@"
+}
+
+run_docker_up() {
+    require_docker
+    maybe_run_requirements_check
+    if ! docker_compose up --build "${RUN_ARGS[@]}"; then
+        die "docker compose exited with errors or it timed out"
+    fi
 }
 
 # --- Parse command and trailing args; strip --skip-req-check from run.py argv only ---
@@ -207,13 +248,7 @@ case "$cmd" in
         echo "check: OK" >&2
         ;;
     test|tests)
-        if _test_args_include_m_full "${RUN_ARGS[@]}"; then
-            if [[ "${SKIP_REQ_CHECK:-0}" == "1" ]]; then
-                echo "warning: skipping requirements check before test -m full (WD_TAGGER_SKIP_REQ_CHECK or --skip-req-check)" >&2
-            else
-                run_requirements_check
-            fi
-        fi
+        maybe_run_requirements_check
         run_tests "${RUN_ARGS[@]}"
         ;;
     log-report|logs|log-summary)
@@ -229,28 +264,13 @@ case "$cmd" in
         exec "$PY" "$ROOT/scripts/generate_config.py" "${RUN_ARGS[@]}"
         ;;
     docker|docker-run)
-        if ! command -v docker >/dev/null 2>&1; then
-            die "Docker is not installed or not in PATH! Please install docker first."
-        fi
-        if ! docker compose version >/dev/null 2>&1; then
-            die "Docker Compose plugin is not installed!"
-        fi
-        echo "Updating/Building and starting Docker container (wd-tagger only)..." >&2
-        if ! docker compose up --build "${RUN_ARGS[@]}"; then
-             die "docker compose exited with errors or it timed out!"
-        fi
+        echo "Updating/Building and starting Docker container (wd-tagger)..." >&2
+        run_docker_up
         ;;
-    docker-run-all|docker-all)
-        if ! command -v docker >/dev/null 2>&1; then
-            die "Docker is not installed or not in PATH! Please install docker first."
-        fi
-        if ! docker compose version >/dev/null 2>&1; then
-            die "Docker Compose plugin is not installed!"
-        fi
-        echo "Updating/Building and starting wd-tagger + hydrus-web (--profile hydrus-web)..." >&2
-        if ! docker compose --profile hydrus-web up --build "${RUN_ARGS[@]}"; then
-             die "docker compose exited with errors or it timed out!"
-        fi
+    docker-down|docker-stop)
+        require_docker
+        echo "Stopping Docker compose stack (containers + networks)..." >&2
+        docker_compose down --remove-orphans "${RUN_ARGS[@]}"
         ;;
     help | usage | -h | --help)
         usage

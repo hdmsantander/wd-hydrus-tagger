@@ -100,3 +100,44 @@ async def test_wait_until_hydrus_responsive_cancelled():
         poll_s=60.0,
     )
     assert ok is False
+
+
+@pytest.mark.asyncio
+async def test_wait_until_hydrus_responsive_wakes_immediately_on_cancel():
+    client = MagicMock()
+    client.verify_access_key = AsyncMock(side_effect=httpx.ConnectError("down"))
+    cancel = asyncio.Event()
+    retry = asyncio.Event()
+
+    async def ws_send(_):
+        return True
+
+    async def trigger_cancel():
+        await asyncio.sleep(0.05)
+        cancel.set()
+
+    asyncio.create_task(trigger_cancel())
+    ok = await asyncio.wait_for(
+        _wait_until_hydrus_responsive(
+            client=client,
+            cancel_event=cancel,
+            hydrus_manual_retry=retry,
+            ws_send=ws_send,
+            last_error="down",
+            snapshot={},
+            poll_s=60.0,
+        ),
+        timeout=2.0,
+    )
+    assert ok is False
+
+
+@pytest.mark.asyncio
+async def test_ws_send_json_ignore_closed_swallows_errors():
+    from backend.routes.tagger_ws_transport import ws_send_json_ignore_closed
+
+    class DeadWs:
+        async def send_json(self, _payload):
+            raise RuntimeError("closed")
+
+    assert await ws_send_json_ignore_closed(DeadWs(), {"type": "ping"}) is None

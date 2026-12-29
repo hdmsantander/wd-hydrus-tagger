@@ -14,6 +14,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from backend.config import load_config
 from backend.hydrus.client import aclose_all_hydrus_clients
 from backend.perf_metrics import log_process_shutdown, mark_process_start
+from backend.tagger.ort_providers import available_ort_providers, resolve_ort_providers
 from backend.routes.connection import router as connection_router
 from backend.routes.files import router as files_router
 from backend.routes.tagger import router as tagger_router
@@ -43,6 +44,15 @@ async def lifespan(app: FastAPI):
 
     resolved_face_models_root(config.face_models_dir).mkdir(parents=True, exist_ok=True)
     resolved_face_db_path(config.face_embeddings_db_path).parent.mkdir(parents=True, exist_ok=True)
+    installed = available_ort_providers()
+    planned = resolve_ort_providers(use_gpu=config.use_gpu, gpu_backend=config.gpu_backend)
+    log.info(
+        "GPU config use_gpu=%s gpu_backend=%s installed_ort_providers=%s planned_providers=%s",
+        config.use_gpu,
+        config.gpu_backend,
+        installed,
+        planned,
+    )
     log.info(
         "Application ready host=%s port=%s run_id=%s log_file=%s",
         config.host,
@@ -66,7 +76,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="WD Hydrus Tagger",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -91,18 +101,18 @@ frontend_dir = Path(__file__).parent.parent / "frontend"
 app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
 
-def main():
-    """Console script entry (``wd-hydrus-tagger``); mirrors ``run.py``."""
+def run_cli(*, repo_root: Path | None = None, app_target: object = "backend.app:app") -> None:
+    """Shared server bootstrap for ``run.py`` and console script ``wd-hydrus-tagger``."""
     from backend.logging_setup import configure_logging, parse_server_args
 
-    repo_root = Path(__file__).resolve().parent.parent
+    root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
     args = parse_server_args(sys.argv[1:])
     os.environ["LOG_LEVEL"] = args.log_level.strip()
     os.environ["WD_TAGGER_LOG_LEVEL"] = args.log_level.strip()
     log_path = configure_logging(
         args.log_level,
         log_file=args.log_file,
-        repo_root=repo_root,
+        repo_root=root,
         reset=True,
     )
     import uvicorn
@@ -120,9 +130,15 @@ def main():
     log_startup_listen_hint(boot, config.host, config.port)
     print_startup_listen_hint(config.host, config.port, stream=sys.stderr)
     uvicorn.run(
-        app,
+        app_target,
         host=config.host,
         port=config.port,
+        reload=False,
         log_level=args.log_level.lower(),
         loop=uvicorn_loop_setting(),
     )
+
+
+def main():
+    """Console script entry (``wd-hydrus-tagger``); mirrors ``run.py``."""
+    run_cli(app_target=app)
