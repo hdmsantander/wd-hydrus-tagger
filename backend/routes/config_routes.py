@@ -4,8 +4,7 @@ from fastapi import APIRouter
 from pydantic import ValidationError
 from pydantic import BaseModel, ConfigDict
 
-from backend.config import AppConfig, get_config, save_config
-from backend.hydrus.client import invalidate_hydrus_client_pool
+from backend.config import AppConfig, get_config, get_persisted_config, save_config
 
 router = APIRouter()
 
@@ -30,8 +29,7 @@ async def get_configuration():
 @router.patch("")
 async def update_configuration(body: ConfigPatchRequest):
     """Update configuration fields with Pydantic validation."""
-    config = get_config()
-    hydrus_sig_before = (config.hydrus_api_url, config.hydrus_api_key)
+    config = get_persisted_config()
     updatable_fields = {
         "general_threshold", "character_threshold", "target_tag_service",
         "hydrus_web_url",
@@ -72,10 +70,6 @@ async def update_configuration(body: ConfigPatchRequest):
         return {"success": False, "error": e.errors(), "updated": []}
 
     persisted = save_config(new_config)
-
-    hydrus_sig_after = (new_config.hydrus_api_url, new_config.hydrus_api_key)
-    if hydrus_sig_after != hydrus_sig_before:
-        await invalidate_hydrus_client_pool()
 
     result: dict = {"success": True, "updated": updated}
     if not persisted:

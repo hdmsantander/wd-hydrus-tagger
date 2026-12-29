@@ -1098,9 +1098,12 @@ class FaceTaggingService:
         cfg = self.config
         label = apply_label or face_recognize_apply_label()
         marker = extra_marker_tag if extra_marker_tag is not None else cfg.face_marker_recognized
-        file_tags = self.db.get_file_person_tags(cfg.face_person_tag_prefix)
-        faces_after = self.db.load_all_faces()
+        file_tags = await asyncio.to_thread(
+            self.db.get_file_person_tags,
+            cfg.face_person_tag_prefix,
+        )
         if refine_incremental:
+            faces_after = await asyncio.to_thread(self.db.load_all_faces)
             touched_hashes = {
                 f["file_hash"]
                 for f in faces_after
@@ -1189,7 +1192,7 @@ class FaceTaggingService:
         if refine_incremental:
             recluster_all = False
 
-        faces_before = self.db.load_all_faces()
+        faces_before = await asyncio.to_thread(self.db.load_all_faces)
         unassigned_before = sum(1 for f in faces_before if not f.get("person_id"))
         person_state_before = {int(f["id"]): f.get("person_id") for f in faces_before}
         faces_in_db = len(faces_before)
@@ -1221,7 +1224,7 @@ class FaceTaggingService:
                     assigned=0,
                     cumulative_assigned=total_assigned,
                 )
-                faces = self.db.load_all_faces()
+                faces = await asyncio.to_thread(self.db.load_all_faces)
                 assigned = await asyncio.to_thread(
                     cluster_faces,
                     faces,
@@ -1285,22 +1288,29 @@ class FaceTaggingService:
                     meta_by_hash=meta_by_hash,
                 )
 
-            faces_after = self.db.load_all_faces()
             touched_hashes: set[str] = set()
             if refine_incremental:
+                faces_after = await asyncio.to_thread(self.db.load_all_faces)
                 for f in faces_after:
                     fid = int(f["id"])
                     if person_state_before.get(fid) is None and f.get("person_id"):
                         touched_hashes.add(f["file_hash"])
             else:
-                touched_hashes = set(self.db.get_file_person_tags(cfg.face_person_tag_prefix).keys())
+                file_tags_final = await asyncio.to_thread(
+                    self.db.get_file_person_tags,
+                    cfg.face_person_tag_prefix,
+                )
+                touched_hashes = set(file_tags_final.keys())
 
+            final_stats = await asyncio.to_thread(self.db.stats)
+            persons_count = final_stats["persons"]
+            unassigned_after = final_stats["unassigned_faces"]
             log.info(
                 "face recognize done assigned_faces=%s files_tagged=%s persons=%s "
                 "unassigned_before=%s touched_files=%s",
                 total_assigned,
                 files_written,
-                self.db.stats()["persons"],
+                persons_count,
                 unassigned_before,
                 len(touched_hashes) if refine_incremental else files_written,
             )
@@ -1308,11 +1318,11 @@ class FaceTaggingService:
                 "assigned_faces": total_assigned,
                 "files_tagged": files_written,
                 "tag_strings": tag_strings,
-                "persons": self.db.stats()["persons"],
+                "persons": persons_count,
                 "stages": stage_results,
                 "faces_in_db": faces_in_db,
                 "unassigned_before": unassigned_before,
-                "unassigned_after": self.db.stats()["unassigned_faces"],
+                "unassigned_after": unassigned_after,
                 "files_touched": len(touched_hashes) if refine_incremental else files_written,
                 "database_reused": True,
                 "recluster_all": recluster_all,
@@ -1331,6 +1341,7 @@ class FaceTaggingService:
             return {"removed": 0, "checked": 0}
 
         alive: set[str] = set()
+        checked_ok: set[str] = set()
         chunk = self.config.hydrus_metadata_chunk_size
         failed_batches = 0
         for i in range(0, len(db_hashes), chunk):
@@ -1345,16 +1356,18 @@ class FaceTaggingService:
                     seen.add(h)
                     if item.get("is_deleted") is False:
                         alive.add(h)
-                # Hashes absent from Hydrus response are not alive.
+                # Only treat hashes absent from Hydrus response as missing when the batch succeeded.
+                checked_ok.update(batch)
             except Exception:
                 failed_batches += 1
                 log.exception("face clean metadata batch failed hashes=%s", len(batch))
 
-        missing = set(db_hashes) - alive
-        removed = self.db.delete_orphan_hashes(missing)
+        missing = checked_ok - alive
+        removed = self.db.delete_orphan_hashes(missing) if missing else 0
         log.info(
-            "face clean orphans done checked=%s alive=%s removed=%s failed_batches=%s",
+            "face clean orphans done checked=%s checked_ok=%s alive=%s removed=%s failed_batches=%s",
             len(db_hashes),
+            len(checked_ok),
             len(alive),
             removed,
             failed_batches,
@@ -1362,6 +1375,7 @@ class FaceTaggingService:
         return {
             "removed": removed,
             "checked": len(db_hashes),
+            "checked_ok": len(checked_ok),
             "alive": len(alive),
             "failed_batches": failed_batches,
         }

@@ -26,6 +26,7 @@ let _pendingAddTags = new Set();
 let _pendingRemoveTags = new Set();
 let _baseServiceTags = new Set();
 let _loadGeneration = 0;
+let _closeTimer = null;
 let _predictBusy = false;
 let _applyBusy = false;
 
@@ -46,9 +47,10 @@ function normalizeTagForViewerCompare(tag) {
         .toLowerCase();
 }
 
-/** Mirrors ``build_wd_model_marker`` (``backend/hydrus/tag_merge.py``) using saved config. */
+/** Mirrors ``build_wd_model_marker`` (``backend/hydrus/tag_merge.py``) using active/saved model. */
 function buildWdModelMarkerFromConfig(cfg) {
-    const model = String(cfg?.default_model || '').trim();
+    const activeModel = String($('#select-model')?.value || '').trim();
+    const model = activeModel || String(cfg?.default_model || '').trim();
     if (!model) return '';
     const tpl = String(cfg?.wd_model_marker_template || '').trim();
     if (!tpl) return `wd14:${model}`;
@@ -298,7 +300,11 @@ function closeViewer() {
         overlay.removeEventListener('transitionend', done);
     };
     overlay.addEventListener('transitionend', done);
-    window.setTimeout(done, 320);
+    if (_closeTimer != null) window.clearTimeout(_closeTimer);
+    _closeTimer = window.setTimeout(() => {
+        _closeTimer = null;
+        done();
+    }, 320);
     document.body.classList.remove('image-viewer-open');
     _viewerGlobalIndex = -1;
     _viewerDisplayedFileId = null;
@@ -597,7 +603,13 @@ function updateViewerNavigationChrome(fileId) {
     if (hwBtn) {
         const lib = hydrusWebLibraryUrl(st.hydrusWebUrl);
         hwBtn.style.display = lib ? 'inline-flex' : 'none';
-        hwBtn.dataset.openUrl = lib || '';
+        if (lib) {
+            hwBtn.setAttribute('href', lib);
+            hwBtn.dataset.openUrl = lib;
+        } else {
+            hwBtn.removeAttribute('href');
+            hwBtn.dataset.openUrl = '';
+        }
     }
 }
 
@@ -644,6 +656,10 @@ function maybeShowSelectionModeBoundaryToast(oldIdx, newIdx, len, delta) {
 export async function openImageViewer(fileId) {
     const overlay = viewerOverlay();
     if (!overlay) return;
+    if (_closeTimer != null) {
+        window.clearTimeout(_closeTimer);
+        _closeTimer = null;
+    }
 
     hideGallerySelectionModeToast();
     _viewerSelectionBoundaryToastShown = false;
@@ -712,7 +728,11 @@ async function onPredict() {
         bp.textContent = 'Predicting…';
     }
     try {
-        const result = await api.predict([fileId], g, c, 1);
+        const serviceKey = $('#select-service')?.value || '';
+        const result = await api.predict([fileId], g, c, 1, {
+            modelName: model,
+            serviceKey: serviceKey || undefined,
+        });
         if (!result.success) {
             setViewerStatus(result.error || 'Predict failed.');
             return;
@@ -828,17 +848,11 @@ async function onApply() {
 }
 
 function onResetDraft() {
-    _draftTags = [];
+    _draftTags = [..._baseServiceTags];
     syncPendingSetsFromDraft();
     renderChips();
     refreshApplyButtonState();
-    if (_pendingRemoveTags.size > 0) {
-        setViewerStatus(
-            `Marked ${_pendingRemoveTags.size} tag(s) for removal. Apply to Hydrus to confirm delete.`,
-        );
-    } else {
-        setViewerStatus('No tags to reset.');
-    }
+    setViewerStatus('Reverted unsaved changes to Hydrus tags.');
 }
 
 function onViewerKeydown(e) {
@@ -981,10 +995,6 @@ export function initImageViewer() {
     $('#btn-viewer-next')?.addEventListener('click', () => {
         void navigateViewer(1);
     });
-    $('#btn-viewer-hydrus-web')?.addEventListener('click', () => {
-        const raw = $('#btn-viewer-hydrus-web')?.dataset?.openUrl || '';
-        if (raw) window.open(raw, '_blank', 'noopener,noreferrer');
-    });
     $('#btn-viewer-predict')?.addEventListener('click', () => {
         void onPredict();
     });
@@ -1012,7 +1022,9 @@ export function initImageViewer() {
         } else if (e.key === 'Backspace' && input.value === '') {
             if (_draftTags.length > 0) {
                 _draftTags.pop();
+                syncPendingSetsFromDraft();
                 renderChips();
+                refreshApplyButtonState();
             }
         }
     });

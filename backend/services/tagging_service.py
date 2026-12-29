@@ -1,6 +1,7 @@
 """Orchestrates the batch tagging workflow."""
 
 import asyncio
+import functools
 import gc
 import logging
 import time
@@ -15,6 +16,7 @@ log = logging.getLogger(__name__)
 
 from backend.config import AppConfig, clamp_hydrus_metadata_chunk_size, resolved_ort_profile_dir
 from backend.hydrus.client import HydrusClient
+from backend.hydrus.transport_errors import is_hydrus_transport_error
 from backend.hydrus.tag_merge import (
     build_wd_model_marker,
     dedupe_wd_model_markers_in_tags,
@@ -254,7 +256,7 @@ class TaggingService:
                     name,
                     vr.issues,
                 )
-                self.model_manager.download_model(name)
+                self.model_manager.download_model(name, force=True)
                 used_hub = True
             else:
                 if self.model_manager.repair_manifest_if_missing(name):
@@ -469,6 +471,9 @@ class TaggingService:
                         return None
                     return (fid, img, meta, decode_s)
                 except httpx.HTTPError as e:
+                    if is_hydrus_transport_error(e):
+                        log.warning("tag_files Hydrus transport error file_id=%s: %s", fid, e)
+                        raise
                     log.warning("tag_files Hydrus HTTP error file_id=%s: %s", fid, e)
                     return None
                 except OSError as e:
@@ -623,7 +628,8 @@ class TaggingService:
                         t1 = time.perf_counter()
                         try:
                             predictions = await run_blocking_with_heartbeat(
-                                lambda: self.engine.predict(
+                                functools.partial(
+                                    self.engine.predict,
                                     images,
                                     general_threshold,
                                     character_threshold,
@@ -725,7 +731,8 @@ class TaggingService:
                 if to_infer and batch_index > 0 and batch_index % 4 == 0:
                     gc.collect()
 
-        gc.collect()
+        if batch_index > 1:
+            gc.collect()
 
         stale_total = sum(int(r.get("wd_stale_markers_removed") or 0) for r in results)
         inferred_files = sum(1 for r in results if not r.get("skipped_inference"))

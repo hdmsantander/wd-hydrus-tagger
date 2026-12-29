@@ -90,6 +90,35 @@ def test_verify_model_stale_on_hub(monkeypatch, tmp_path):
     assert "newer_revision_on_hub" in r.issues
 
 
+def test_download_model_force_replaces_existing_files(monkeypatch, tmp_path):
+    name = next(iter(SUPPORTED_MODELS))
+    d = tmp_path / name
+    d.mkdir(parents=True)
+    (d / "model.onnx").write_bytes(b"corrupt")
+    _valid_csv(d / "selected_tags.csv")
+
+    downloaded: list[str] = []
+
+    def fake_hf_download(repo_id, filename, local_dir, revision=None):
+        downloaded.append(filename)
+        target = Path(local_dir) / filename
+        if filename == "model.onnx":
+            target.write_bytes(b"x" * 2_000_000)
+        else:
+            _valid_csv(target)
+        return str(target)
+
+    monkeypatch.setattr("backend.services.model_manager.hf_hub_download", fake_hf_download)
+    monkeypatch.setattr(
+        "backend.services.model_manager.fetch_repo_head_sha",
+        lambda repo, revision="main": "sha1",
+    )
+    mm = ModelManager(tmp_path)
+    mm.download_model(name, force=True)
+    assert sorted(downloaded) == ["model.onnx", "selected_tags.csv"]
+    assert (d / "model.onnx").stat().st_size == 2_000_000
+
+
 def test_download_model_skips_existing_files(monkeypatch, tmp_path):
     name = next(iter(SUPPORTED_MODELS))
     d = tmp_path / name

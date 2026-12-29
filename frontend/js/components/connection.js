@@ -58,7 +58,17 @@ async function connect(url, apiKey) {
     statusDot.className = 'status-dot connecting';
     statusDot.title = 'Connecting…';
 
-    const result = await api.testConnection(url, apiKey);
+    let result;
+    try {
+        result = await api.testConnection(url, apiKey);
+    } catch (err) {
+        statusDot.className = 'status-dot disconnected';
+        statusDot.title = 'Connection failed';
+        setState({ connected: false, services: [] });
+        syncConnectionShell('disconnected');
+        alert('Connection failed: ' + (err?.message || err));
+        return false;
+    }
     if (result.success) {
         statusDot.className = 'status-dot connected';
         statusDot.title = 'Connected';
@@ -71,7 +81,7 @@ async function connect(url, apiKey) {
                 s.type === 5 || s.type_pretty.toLowerCase().includes('tag')
             );
             setState({ connected: true, services: tagServices });
-            populateServiceSelect(tagServices);
+            await populateServiceSelect(tagServices);
         }
 
         show('#panel-search');
@@ -88,7 +98,7 @@ async function connect(url, apiKey) {
     return false;
 }
 
-function populateServiceSelect(services) {
+async function populateServiceSelect(services) {
     const select = $('#select-service');
     select.innerHTML = '';
     for (const svc of services) {
@@ -97,25 +107,31 @@ function populateServiceSelect(services) {
         opt.textContent = svc.name;
         select.appendChild(opt);
     }
-    applyDefaultTagServiceFromConfig();
-    syncFaceServiceSelect();
+    const facePreferred = await applyDefaultTagServiceFromConfig();
+    syncFaceServiceSelect(facePreferred);
 }
 
 /** Prefer Hydrus service whose display name matches config ``target_tag_service`` (case-insensitive). */
-function applyDefaultTagServiceFromConfig() {
-    api.getConfig().then((r) => {
-        if (!r.success || !r.config?.target_tag_service) return;
-        const want = String(r.config.target_tag_service).trim().toLowerCase();
-        if (!want) return;
-        const sel = $('#select-service');
-        if (!sel?.options?.length) return;
-        for (const o of sel.options) {
-            if (String(o.textContent || '').trim().toLowerCase() === want) {
-                sel.value = o.value;
-                break;
+async function applyDefaultTagServiceFromConfig() {
+    try {
+        const r = await api.getConfig();
+        if (!r.success || !r.config) return '';
+        const want = String(r.config.target_tag_service || '').trim().toLowerCase();
+        if (want) {
+            const sel = $('#select-service');
+            if (sel?.options?.length) {
+                for (const o of sel.options) {
+                    if (String(o.textContent || '').trim().toLowerCase() === want) {
+                        sel.value = o.value;
+                        break;
+                    }
+                }
             }
         }
-    });
+        return String(r.config.face_target_tag_service || r.config.target_tag_service || '').trim();
+    } catch {
+        return '';
+    }
 }
 
 export function initConnection() {

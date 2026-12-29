@@ -59,10 +59,15 @@ async def _resolve_service_key(client: HydrusClient, body_key: str, config: AppC
         return body_key.strip()
     name = (config.face_target_tag_service or config.target_tag_service).strip()
     services = await client.get_services()
-    for bucket in ("local_tags", "all_known_tags"):
-        for svc in services.get(bucket, []):
-            if svc.get("name") == name:
+    if isinstance(services, list):
+        for svc in services:
+            if isinstance(svc, dict) and svc.get("name") == name and svc.get("service_key"):
                 return svc["service_key"]
+    elif isinstance(services, dict):
+        for bucket in ("local_tags", "all_known_tags"):
+            for svc in services.get(bucket, []):
+                if svc.get("name") == name and svc.get("service_key"):
+                    return svc["service_key"]
     raise ValueError(f"Tag service {name!r} not found")
 
 
@@ -231,33 +236,40 @@ async def face_detect_ws(websocket: WebSocket):
     try:
         raw = await websocket.receive_text()
         payload = json.loads(raw)
-    except (WebSocketDisconnect, json.JSONDecodeError):
+    except (WebSocketDisconnect, json.JSONDecodeError, ValueError):
         await websocket.close()
         return
 
-    if payload.get("action") != "run":
+    if not isinstance(payload, dict) or payload.get("action") != "run":
         await websocket.send_json({"type": "error", "error": "First message must be action=run"})
         await websocket.close()
         return
 
-    file_ids = [int(x) for x in payload.get("file_ids") or []]
+    try:
+        file_ids = [int(x) for x in payload.get("file_ids") or []]
+    except (TypeError, ValueError):
+        await websocket.send_json({"type": "error", "error": "file_ids must be integers"})
+        await websocket.close()
+        return
     if not file_ids:
         await websocket.send_json({"type": "error", "error": "file_ids required"})
         await websocket.close()
         return
 
+    cancel_event = asyncio.Event()
+    session_handle = FaceSessionHandle(cancel_event=cancel_event)
     async with _face_detect_lock:
         if active_face_sessions_count() > 0:
             await websocket.send_json({"type": "error", "error": "Face detection already running"})
             await websocket.close()
             return
-
-    cancel_event = asyncio.Event()
-    session_handle = FaceSessionHandle(cancel_event=cancel_event)
-    register_face_session(session_handle)
+        register_face_session(session_handle)
 
     async def ws_send(msg: dict) -> None:
-        await websocket.send_json(msg)
+        try:
+            await websocket.send_json(msg)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
 
     async def notify_server_shutdown():
         await ws_send(
@@ -273,12 +285,18 @@ async def face_detect_ws(websocket: WebSocket):
         try:
             while True:
                 msg = await websocket.receive_text()
-                data = json.loads(msg)
+                try:
+                    data = json.loads(msg)
+                except (json.JSONDecodeError, ValueError):
+                    log.debug("face_detect_ws control_listener ignoring malformed JSON")
+                    continue
+                if not isinstance(data, dict):
+                    continue
                 if data.get("action") == "cancel":
                     cancel_event.set()
                     await ws_send({"type": "stopping"})
                     break
-        except (WebSocketDisconnect, json.JSONDecodeError):
+        except WebSocketDisconnect:
             cancel_event.set()
 
     listener = asyncio.create_task(control_listener())

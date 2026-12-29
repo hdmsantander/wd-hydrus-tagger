@@ -110,6 +110,10 @@ def test_check_gpu_inference_fails_explicit_rocm_backend_without_provider():
     from backend.config import AppConfig
     from scripts.check_requirements import _check_gpu_inference
 
-    cfg = AppConfig(use_gpu=False, gpu_backend="rocm", hydrus_api_url="http://localhost:45869")
+    cfg_cpu = AppConfig(use_gpu=False, gpu_backend="rocm", hydrus_api_url="http://localhost:45869")
     with patch("backend.tagger.ort_providers.available_ort_providers", return_value=["CPUExecutionProvider"]):
-        assert _check_gpu_inference(cfg) is False
+        assert _check_gpu_inference(cfg_cpu) is True
+
+    cfg_gpu = AppConfig(use_gpu=True, gpu_backend="rocm", hydrus_api_url="http://localhost:45869")
+    with patch("backend.tagger.ort_providers.available_ort_providers", return_value=["CPUExecutionProvider"]):
+        assert _check_gpu_inference(cfg_gpu) is False

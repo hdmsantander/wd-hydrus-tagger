@@ -66,8 +66,9 @@ async def wait_until_hydrus_responsive(
             log.debug("hydrus recovery poll still_unreachable err=%s", e)
         t_retry = asyncio.create_task(hydrus_manual_retry.wait())
         t_sleep = asyncio.create_task(asyncio.sleep(poll_s))
+        t_cancel = asyncio.create_task(cancel_event.wait())
         done, pending = await asyncio.wait(
-            [t_retry, t_sleep],
+            [t_retry, t_sleep, t_cancel],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for t in pending:
@@ -77,6 +78,8 @@ async def wait_until_hydrus_responsive(
                 await t
             except asyncio.CancelledError:
                 pass
+        if cancel_event.is_set():
+            return False
         hydrus_manual_retry.clear()
         if not await ws_send({"type": "hydrus_waiting", "next_poll_s": poll_s}):
             return False

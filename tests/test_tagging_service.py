@@ -474,3 +474,18 @@ async def test_tag_files_dedupe_stale_wd_markers_in_formatted_list(
     assert results[0]["wd_stale_markers_removed"] == 1
     assert results[0]["tags"][-1] == "wd14:wd-vit-tagger-v3"
     assert "wd14:other-model" not in results[0]["tags"]
+
+
+@pytest.mark.asyncio
+async def test_tag_files_reraises_hydrus_transport_error(test_config):
+    import httpx
+
+    service = TaggingService.get_instance(test_config)
+    service._loaded_model = test_config.default_model
+
+    class DownHydrus(FakeHydrus):
+        async def get_file(self, file_id: int):
+            raise httpx.ConnectError("hydrus unreachable")
+
+    with pytest.raises(httpx.ConnectError):
+        await service.tag_files(DownHydrus([1]), [1], 0.35, 0.85, batch_size=4)

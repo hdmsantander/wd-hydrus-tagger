@@ -136,6 +136,31 @@ async def test_detect_batch_second_run_skips_marker(test_config, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_clean_orphans_preserves_hashes_when_batch_fails(test_config, tmp_path):
+    db_path = tmp_path / "faces_fail.db"
+    cfg = test_config.model_copy(
+        update={"face_embeddings_db_path": str(db_path), "hydrus_metadata_chunk_size": 1}
+    )
+    FaceTaggingService._instance = None
+    svc = FaceTaggingService.get_instance(cfg)
+    svc.db.store_face("keep_on_err", 0, (0, 0, 1, 1), np.zeros(512, dtype=np.float32))
+    svc.db.store_face("gone_ok", 0, (0, 0, 1, 1), np.zeros(512, dtype=np.float32))
+
+    class FlakyClient:
+        async def get_file_metadata_by_hashes(self, hashes):
+            if hashes == ["keep_on_err"]:
+                raise RuntimeError("hydrus timeout")
+            return []
+
+    out = await svc.clean_orphans(FlakyClient())
+    assert out["failed_batches"] == 1
+    assert out["checked_ok"] == 1
+    assert out["removed"] == 1
+    assert svc.db.file_has_embeddings("keep_on_err")
+    assert not svc.db.file_has_embeddings("gone_ok")
+
+
+@pytest.mark.asyncio
 async def test_reset_assignments_keeps_embeddings(test_config, tmp_path):
     db_path = tmp_path / "faces.db"
     cfg = test_config.model_copy(update={"face_embeddings_db_path": str(db_path)})

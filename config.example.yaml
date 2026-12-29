@@ -17,7 +17,8 @@
 hydrus_api_url: 'http://localhost:45869'
 hydrus_api_key: 'your-64-character-api-key'
 # Optional floogulinc/hydrus-web base URL (http/https). When set, the gallery toolbar and image viewer
-# show a link that opens the library UI in a new tab (e.g. http://127.0.0.1:8080 with docker-compose profile).
+# show a link that opens the library UI in a new tab (e.g. http://127.0.0.1:8080 from the standalone
+# hydrus-web Linux service at /home/fabian/Documentos/Software/Hydrus web/).
 hydrus_web_url: ''
 
 # WD Tagger settings

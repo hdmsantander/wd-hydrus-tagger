@@ -29,8 +29,6 @@ services:
       # If you prefer to bake the config in, remove this line.
       - ./config.yaml:/app/config.yaml:ro
       - ./config.example.yaml:/app/config.example.yaml:ro
-    networks:
-      - hydrus_net
     # Linux: reach Hydrus on the host from inside the container (see docs/DOCKER.md).
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -57,26 +55,3 @@ services:
     #           count: 1
     #           capabilities: [gpu]
 
-  hydrus-web:
-    profiles: ["hydrus-web"]
-    build:
-      context: docker/hydrus-web
-      dockerfile: Dockerfile
-      args:
-        HYDRUS_WEB_IMAGE: ghcr.io/floogulinc/hydrus-web
-        HYDRUS_WEB_TAG: ${HYDRUS_WEB_TAG:-dev}
-    ports:
-      - "${HYDRUS_WEB_PORT:-8080}:80"
-    networks:
-      - hydrus_net
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-
-networks:
-  hydrus_net:
-    driver: bridge

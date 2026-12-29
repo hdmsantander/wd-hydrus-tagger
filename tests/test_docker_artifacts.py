@@ -15,7 +15,6 @@ def test_docker_compose_wd_tagger_hydrus_networking():
         "HYDRUS_API_URL=${HYDRUS_API_URL:-http://host.docker.internal:45869}",
         "host.docker.internal:host-gateway",
         "8199:8199",
-        'profiles: ["hydrus-web"]',
         "HYDRUS_WEB_URL",
         "./config.yaml:/app/config.yaml:ro",
         "./face_data:/app/face_data",
@@ -24,6 +23,8 @@ def test_docker_compose_wd_tagger_hydrus_networking():
         "docker-compose.amd.yml",
     ):
         assert needle in text, f"expected {needle!r} in docker-compose.yml"
+    assert 'profiles: ["hydrus-web"]' not in text
+    assert "hydrus_net" not in text
 
 
 def test_docker_compose_amd_overlay_rocm():
@@ -65,13 +66,21 @@ def test_dockerfile_face_deps_and_libs():
 
 def test_dockerignore_excludes_secrets_and_tests():
     text = (REPO / ".dockerignore").read_text(encoding="utf-8")
-    for needle in ("config.yaml", "tests/", ".venv/"):
+    for needle in (
+        "config.yaml",
+        "config.yaml.bak",
+        "face_embeddings.db",
+        "face_data/",
+        "hydrustagger/",
+        "tests/",
+        ".venv/",
+    ):
         assert needle in text, f"expected {needle!r} in .dockerignore"
 
 
-def test_docker_smoke_script_probes_tagger_and_hydrus_web():
+def test_docker_smoke_script_probes_tagger_only():
     path = REPO / "scripts" / "docker_smoke.sh"
     assert path.is_file()
     text = path.read_text(encoding="utf-8")
     assert "/api/app/status" in text
-    assert "HYDRUS_WEB_URL" in text
+    assert "HYDRUS_WEB_URL" not in text

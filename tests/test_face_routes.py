@@ -69,6 +69,50 @@ def test_face_reset_endpoint(client):
     assert r.json()["success"] is True
 
 
+@pytest.mark.asyncio
+async def test_resolve_service_key_accepts_hydrus_list(test_config):
+    from backend.routes.face import _resolve_service_key
+
+    class ListClient:
+        async def get_services(self):
+            return [
+                {"name": "other", "service_key": "sk-other"},
+                {"name": test_config.target_tag_service, "service_key": "sk-local"},
+            ]
+
+    key = await _resolve_service_key(ListClient(), "", test_config)
+    assert key == "sk-local"
+
+    class MissingClient:
+        async def get_services(self):
+            return [{"name": "unrelated", "service_key": "sk-x"}]
+
+    with pytest.raises(ValueError, match="not found"):
+        await _resolve_service_key(MissingClient(), "", test_config)
+
+
+def test_face_ws_rejects_malformed_and_non_int_file_ids(client):
+    with client.websocket_connect("/api/face/ws/progress") as ws:
+        ws.send_text("{bad json")
+        # server closes cleanly without crashing
+
+    with client.websocket_connect("/api/face/ws/progress") as ws:
+        ws.send_json(["not", "a", "dict"])
+        msg = ws.receive_json()
+        assert msg["type"] == "error"
+
+    with client.websocket_connect("/api/face/ws/progress") as ws:
+        ws.send_json({"action": "run", "file_ids": ["abc"]})
+        msg = ws.receive_json()
+        assert msg["type"] == "error"
+        assert "integers" in msg["error"]
+
+    with client.websocket_connect("/api/face/ws/progress") as ws:
+        ws.send_json({"action": "run", "file_ids": []})
+        msg = ws.receive_json()
+        assert msg["type"] == "error"
+
+
 def test_face_clean_endpoint(client, monkeypatch):
     async def fake_clean(self, client):
         return {"removed": 2, "checked": 5, "alive": 3, "failed_batches": 0}

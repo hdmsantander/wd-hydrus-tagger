@@ -457,6 +457,8 @@ body.layout-drawer-open {
 
 input[type="text"],
 input[type="password"],
+input[type="number"],
+input[type="url"],
 select {
     width: 100%;
     padding: 8px 10px;
@@ -591,7 +593,7 @@ a.gallery-toolbar-hydrus-web {
 .gallery-toast-card {
     padding: 12px 14px;
     border-radius: var(--radius);
-    background: var(--bg-panel);
+    background: var(--bg-card);
     border: 1px solid var(--border);
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }

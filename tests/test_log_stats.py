@@ -30,3 +30,29 @@ def test_log_stats_escapes_spaces(caplog):
     msg = caplog.records[0].getMessage()
     assert "path=" in msg
     assert "'a b'" in msg or '"a b"' in msg
+
+
+def test_log_stats_types(caplog):
+    caplog.set_level(logging.INFO, logger="stats_test")
+    log = logging.getLogger("stats_test")
+    log_stats(
+        log,
+        "types",
+        flag=True,
+        off=False,
+        nan_val=float("nan"),
+        ratio=1.25,
+        empty=None,
+        blank="",
+        items=[1, 2],
+    )
+    msg = caplog.records[-1].getMessage()
+    assert "stats op=types " in msg
+    assert "flag=true" in msg
+    assert "off=false" in msg
+    assert "nan_val=nan" in msg
+    assert "ratio=1.25" in msg
+    assert "empty=" in msg
+    assert "blank=" in msg
+    log_stats(log, "bare")
+    assert caplog.records[-1].getMessage() == "stats op=bare"

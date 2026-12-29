@@ -149,7 +149,7 @@ function hydrusWebEmptyGalleryLine() {
     return (
         '<p class="empty-state-sub">Browse your library in ' +
         `<a href="${safe}" target="_blank" rel="noopener noreferrer">Hydrus web</a> (new tab), ` +
-        'or use the <strong>Hydrus web</strong> control in the gallery toolbar when you have results.</p>'
+        'or use the <strong>Hydrus web</strong> link in the gallery toolbar.</p>'
     );
 }
 
@@ -445,7 +445,6 @@ function renderGrid() {
         }
         updateToolbar();
         updatePagination();
-        prefetchGalleryThumbnails(pageIds);
         return;
     }
 
@@ -529,7 +528,6 @@ function handleCardClick(fileId, globalIndex, event, cardEl) {
         selectedIds: selected,
         metadata: pruneMetadata(st.metadata, { ...st, selectedIds: selected }),
     });
-    renderGrid();
     updateSelectedCount();
 }
 
@@ -558,10 +556,14 @@ function updateToolbar() {
         show('#btn-gallery-cycle-selection');
         updateCycleSelectionToolbarButton();
     } else {
+        hide('#btn-select-all');
+        hide('#btn-deselect-all');
         hide('#btn-gallery-cycle-selection');
     }
-    $('#gallery-page-info').textContent =
-        `${state.fileIds.length} images · page ${state.currentPage + 1} / ${Math.ceil(state.fileIds.length / state.pageSize)}`;
+    const totalPages = Math.ceil(state.fileIds.length / state.pageSize);
+    $('#gallery-page-info').textContent = state.fileIds.length > 0
+        ? `${state.fileIds.length} images · page ${state.currentPage + 1} / ${totalPages}`
+        : '0 images';
     syncHydrusWebToolbarLink();
 }
 
@@ -628,7 +630,9 @@ function pruneMetadata(meta, state) {
     return pruned;
 }
 
+let _metadataLoadGen = 0;
 async function loadMetadata(fileIds) {
+    const gen = ++_metadataLoadGen;
     const state = getState();
     const meta = { ...state.metadata };
     const chunkSize = clampHydrusMetadataChunkSize(state.hydrusMetadataChunkSize);
@@ -638,12 +642,14 @@ async function loadMetadata(fileIds) {
         if (needLoad.length === 0) continue;
 
         const result = await api.getMetadata(needLoad);
+        if (gen !== _metadataLoadGen) return;
         if (result.success) {
             for (const m of result.metadata) {
                 meta[m.file_id] = m;
             }
         }
     }
+    if (gen !== _metadataLoadGen) return;
     setState({ metadata: pruneMetadata(meta, getState()) });
 }
 
@@ -669,29 +675,45 @@ export function initGallery() {
         if (getState().fileIds.length === 0) renderGrid();
     });
 
+    $('#select-service')?.addEventListener('change', () => {
+        if (getState().fileIds.length > 0) renderGrid();
+    });
+
     $('#btn-search').addEventListener('click', async () => {
         const tagsStr = $('#input-search-tags').value.trim();
         if (!tagsStr) return;
 
         const tags = tagsStr.split(',').map(t => t.trim()).filter(Boolean);
-        $('#btn-search').disabled = true;
-        $('#btn-search').textContent = 'Searching…';
+        const btn = $('#btn-search');
+        btn.disabled = true;
+        btn.textContent = 'Searching…';
 
-        const result = await api.searchFiles(tags);
-        $('#btn-search').disabled = false;
-        $('#btn-search').textContent = 'Search';
+        let result;
+        try {
+            result = await api.searchFiles(tags);
+        } catch (err) {
+            alert('Search failed: ' + (err?.message || err));
+            return;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Search';
+        }
 
         if (result.success) {
             resetViewerTripleClickState();
             markOnboardingDone();
-            const cfgRes = await api.getConfig();
-            if (cfgRes.success && cfgRes.config?.hydrus_metadata_chunk_size != null) {
-                const n = cfgRes.config.hydrus_metadata_chunk_size;
-                if (Number.isFinite(Number(n))) {
-                    setState({
-                        hydrusMetadataChunkSize: clampHydrusMetadataChunkSize(n),
-                    });
+            try {
+                const cfgRes = await api.getConfig();
+                if (cfgRes.success && cfgRes.config?.hydrus_metadata_chunk_size != null) {
+                    const n = cfgRes.config.hydrus_metadata_chunk_size;
+                    if (Number.isFinite(Number(n))) {
+                        setState({
+                            hydrusMetadataChunkSize: clampHydrusMetadataChunkSize(n),
+                        });
+                    }
                 }
+            } catch {
+                /* keep existing chunk size */
             }
             const large = result.count > 5000;
             $('#search-info').textContent = large
@@ -705,6 +727,7 @@ export function initGallery() {
                 lastSearchResultCount: result.file_ids.length,
             });
             renderGrid();
+            updateSelectedCount();
         } else {
             alert('Search failed: ' + result.error);
         }

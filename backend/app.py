@@ -11,8 +11,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from prometheus_fastapi_instrumentator import Instrumentator
 
-import time
-
 from backend.config import load_config
 from backend.hydrus.client import aclose_all_hydrus_clients
 from backend.perf_metrics import log_process_shutdown, mark_process_start
@@ -78,7 +76,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="WD Hydrus Tagger",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -103,18 +101,18 @@ frontend_dir = Path(__file__).parent.parent / "frontend"
 app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
 
-def main():
-    """Console script entry (``wd-hydrus-tagger``); mirrors ``run.py``."""
+def run_cli(*, repo_root: Path | None = None, app_target: object = "backend.app:app") -> None:
+    """Shared server bootstrap for ``run.py`` and console script ``wd-hydrus-tagger``."""
     from backend.logging_setup import configure_logging, parse_server_args
 
-    repo_root = Path(__file__).resolve().parent.parent
+    root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
     args = parse_server_args(sys.argv[1:])
     os.environ["LOG_LEVEL"] = args.log_level.strip()
     os.environ["WD_TAGGER_LOG_LEVEL"] = args.log_level.strip()
     log_path = configure_logging(
         args.log_level,
         log_file=args.log_file,
-        repo_root=repo_root,
+        repo_root=root,
         reset=True,
     )
     import uvicorn
@@ -132,9 +130,15 @@ def main():
     log_startup_listen_hint(boot, config.host, config.port)
     print_startup_listen_hint(config.host, config.port, stream=sys.stderr)
     uvicorn.run(
-        app,
+        app_target,
         host=config.host,
         port=config.port,
+        reload=False,
         log_level=args.log_level.lower(),
         loop=uvicorn_loop_setting(),
     )
+
+
+def main():
+    """Console script entry (``wd-hydrus-tagger``); mirrors ``run.py``."""
+    run_cli(app_target=app)

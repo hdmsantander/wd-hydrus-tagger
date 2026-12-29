@@ -108,8 +108,14 @@ async def progress_ws(websocket: WebSocket):
     except WebSocketDisconnect:
         log.info("tagging_ws client disconnected before first message")
         return
+    except (json.JSONDecodeError, ValueError):
+        await _ws_send_json_ignore_closed(
+            websocket,
+            {"type": "error", "message": "invalid JSON payload"},
+        )
+        return
 
-    if request.get("action") not in (None, "run"):
+    if not isinstance(request, dict) or request.get("action") not in (None, "run"):
         await _ws_send_json_ignore_closed(
             websocket,
             {"type": "error", "message": "expected action run"},
@@ -439,7 +445,14 @@ async def progress_ws(websocket: WebSocket):
         try:
             while True:
                 raw = await websocket.receive_text()
-                msg = json.loads(raw)
+                try:
+                    msg = json.loads(raw)
+                except (json.JSONDecodeError, ValueError):
+                    log.debug("tagging_ws control_listener ignoring malformed JSON")
+                    continue
+                if not isinstance(msg, dict):
+                    log.debug("tagging_ws control_listener ignoring non-dict payload")
+                    continue
                 action = msg.get("action")
                 if action == "cancel":
                     cancel_event.set()
@@ -575,13 +588,42 @@ async def progress_ws(websocket: WebSocket):
     model_prepare_wall_s = 0.0
     try:
         t_model = time.perf_counter()
-        await service.ensure_model(
-            model_name,
-            ort_intra_op_threads=ws_ort_intra,
-            ort_inter_op_threads=ws_ort_inter,
-            progress_cb=emit_tagging_heartbeat,
-            cancel_event=cancel_event,
-        )
+        try:
+            await service.ensure_model(
+                model_name,
+                ort_intra_op_threads=ws_ort_intra,
+                ort_inter_op_threads=ws_ort_inter,
+                progress_cb=emit_tagging_heartbeat,
+                cancel_event=cancel_event,
+            )
+        except asyncio.CancelledError:
+            if not cancel_event.is_set():
+                raise
+            stopped = True
+            log.info("tagging_ws cancelled during ensure_model")
+            await ws_send(
+                {
+                    "type": "stopped",
+                    "results": all_results,
+                    "total_applied": total_applied,
+                    "total_tags_written": total_tags_written,
+                    "total_duplicates_skipped": total_duplicates_skipped,
+                    "pending_hydrus_files": 0,
+                    "stopped": True,
+                }
+            )
+            record_tagging_session(
+                wall_s=time.perf_counter() - session_t0,
+                model_prepare_wall_s=time.perf_counter() - t_model,
+                total_processed=len(all_results),
+                batches_completed=completed_batches,
+                total_applied=total_applied,
+                total_tags_written=total_tags_written,
+                stopped=True,
+                outcome="stopped",
+                model_name=resolved_model,
+            )
+            return
         model_prepare_wall_s = time.perf_counter() - t_model
         log.info(
             "tagging_ws metrics model_prepare_wall_s=%.3f model=%s active_provider=%s use_gpu=%s gpu_backend=%s",
@@ -828,6 +870,16 @@ async def progress_ws(websocket: WebSocket):
                         progress_cb=emit_tagging_heartbeat,
                         **tf_kw,
                     )
+                except asyncio.CancelledError:
+                    if not cancel_event.is_set():
+                        raise
+                    stopped = True
+                    log.info(
+                        "tagging_ws cancelled during tag_files batch_idx=%s pending_hydrus_queue=%s",
+                        batch_idx,
+                        len(pending_apply),
+                    )
+                    break
                 except Exception as e:
                     if is_hydrus_transport_error(e) and not cancel_event.is_set():
                         log.warning(

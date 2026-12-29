@@ -94,7 +94,7 @@ def test_help_documents_docker_run_commands():
     assert r.returncode == 0
     out = r.stdout
     assert "docker-run" in out
-    assert "docker-run-all" in out
-    assert "run-native-web" in out
-    assert "hydrus-web" in out
+    assert "docker-down" in out
+    assert "docker-run-all" not in out
+    assert "run-native-web" not in out
     assert "docker-compose.amd.yml" in out

@@ -19,10 +19,8 @@ Usage:
   ./start.sh log-report   Summarize logs/latest.log (cache hits, metadata lines, errors); optional path, --fail-on-error
   ./start.sh tagging-report   Write Markdown tagging session table (default: logs/latest.log); optional log path, --out FILE
   ./start.sh generate-config   Interactive config.yaml wizard (Linux only: /proc + optional nvidia-smi)
-  ./start.sh run-native-web Native tagger (GPU on host) + hydrus-web in Docker; stops hydrus-web on exit
-  ./start.sh docker-run       Tagger only: docker compose up --build (runs check first; add -d to detach)
-  ./start.sh docker-run-all   Tagger + hydrus-web: compose --profile hydrus-web up --build
-  ./start.sh docker-down      Stop and remove compose containers + networks (add --profile hydrus-web for both services)
+  ./start.sh docker-run       Tagger container: docker compose up --build (runs check first; add -d to detach)
+  ./start.sh docker-down      Stop and remove compose container (hydrus-web runs as its own separate service)
                               AMD: auto-includes docker-compose.amd.yml when /dev/kfd exists (WD_TAGGER_DOCKER_AMD=0 to skip)
   ./start.sh --generate-config Same as generate-config (must be the first argument)
   ./start.sh help         Show this help (same: usage, -h, --help as the command word)
@@ -33,11 +31,6 @@ Usage:
   ./start.sh run --log-level WARNING
   ./start.sh run --skip-req-check --log-level DEBUG   # skip pre-flight (not recommended)
   ./start.sh --log-file /tmp/wd-tagger.log
-
-  **Native tagger + Docker hydrus-web** (recommended on AMD ROCm hosts for GPU inference):
-  ./start.sh run-native-web
-  ./start.sh run-native-web --log-level DEBUG
-  Set hydrus_web_url to http://127.0.0.1:8080 (or HYDRUS_WEB_PORT) in config.
 
   **Log level** for run.py: any name accepted by Python logging (e.g. DEBUG, INFO, WARNING, ERROR, CRITICAL).
 
@@ -52,13 +45,12 @@ Environment:
   Uses .venv/bin/python when present, otherwise python3.
   LOG_LEVEL or WD_TAGGER_LOG_LEVEL   Default: INFO; run.py: DEBUG, INFO, WARNING, ERROR, CRITICAL, …
   WD_TAGGER_LOG_FILE                 Optional explicit log file path
-  HYDRUS_WEB_PORT                    Host port for hydrus-web (default 8080; run-native-web / compose)
   WD_TAGGER_SKIP_REQ_CHECK=1         Skip requirements check (same as --skip-req-check)
 
 Requires:
   run: pip install -r requirements.txt or pip install -e .
 
-  The requirements check runs automatically before run, test, run-native-web, and docker-run*
+  The requirements check runs automatically before run, test, and docker-run
   (except when using --skip-req-check / WD_TAGGER_SKIP_REQ_CHECK, or when you only pass
   run.py help flags (-h / --help) so a broken venv can still show usage). The check lists
   installed ONNX Runtime providers, validates the WD + face GPU plan when use_gpu or an
@@ -208,36 +200,10 @@ docker_compose() {
     docker compose "${files[@]}" "$@"
 }
 
-_NATIVE_WEB_STARTED=0
-
-cleanup_native_web() {
-    if [[ "$_NATIVE_WEB_STARTED" == "1" ]]; then
-        echo "Stopping hydrus-web container..." >&2
-        docker_compose --profile hydrus-web stop hydrus-web 2>/dev/null || true
-        _NATIVE_WEB_STARTED=0
-    fi
-}
-
-run_native_with_web() {
-    require_docker
-    maybe_run_requirements_check
-    echo "Starting hydrus-web in Docker (WD tagger runs natively on this host)..." >&2
-    if ! docker_compose --profile hydrus-web up -d hydrus-web; then
-        die "failed to start hydrus-web container"
-    fi
-    _NATIVE_WEB_STARTED=1
-    trap cleanup_native_web EXIT INT TERM
-    local web_port="${HYDRUS_WEB_PORT:-8080}"
-    echo "hydrus-web: http://127.0.0.1:${web_port}/ — set hydrus_web_url in config if needed" >&2
-    echo "tagger (native): see config host/port (default http://127.0.0.1:8199/)" >&2
-    SKIP_REQ_CHECK=1 run_server "${RUN_ARGS[@]}"
-}
-
 run_docker_up() {
-    local profile=("$@")
     require_docker
     maybe_run_requirements_check
-    if ! docker_compose "${profile[@]}" up --build "${RUN_ARGS[@]}"; then
+    if ! docker_compose up --build "${RUN_ARGS[@]}"; then
         die "docker compose exited with errors or it timed out"
     fi
 }
@@ -297,21 +263,14 @@ case "$cmd" in
         fi
         exec "$PY" "$ROOT/scripts/generate_config.py" "${RUN_ARGS[@]}"
         ;;
-    run-native-web|native-web|run-native-with-web)
-        run_native_with_web
-        ;;
     docker|docker-run)
-        echo "Updating/Building and starting Docker container (wd-tagger only)..." >&2
+        echo "Updating/Building and starting Docker container (wd-tagger)..." >&2
         run_docker_up
-        ;;
-    docker-run-all|docker-all)
-        echo "Updating/Building and starting wd-tagger + hydrus-web (--profile hydrus-web)..." >&2
-        run_docker_up --profile hydrus-web
         ;;
     docker-down|docker-stop)
         require_docker
         echo "Stopping Docker compose stack (containers + networks)..." >&2
-        docker_compose --profile hydrus-web down --remove-orphans "${RUN_ARGS[@]}"
+        docker_compose down --remove-orphans "${RUN_ARGS[@]}"
         ;;
     help | usage | -h | --help)
         usage

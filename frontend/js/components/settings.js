@@ -421,7 +421,7 @@ export function initSettings() {
             || !Number.isFinite(hyPar) || hyPar < 1 || hyPar > 32
             || !Number.isFinite(metaChunk) || metaChunk < 32 || metaChunk > 2048
             || !Number.isFinite(skipTailBatch) || skipTailBatch < 32 || skipTailBatch > 2048
-            || !Number.isFinite(appEveryRaw) || appEveryRaw < 0 || appEveryRaw > 256
+            || (incrementalUi && (!Number.isFinite(appEveryRaw) || appEveryRaw < 0 || appEveryRaw > 256))
             || !Number.isFinite(httpBatch) || httpBatch < 1 || httpBatch > 512
         ) {
             alert('Invalid number (check limits: batch 1–256, apply HTTP 1–512, etc.)');
@@ -475,7 +475,6 @@ export function initSettings() {
             wd_model_marker_prefix: ($('#input-wd-marker-prefix')?.value || '').trim() || 'wd14:',
             apply_tags_http_batch_size: httpBatch,
             allow_ui_shutdown: $('#check-allow-ui-shutdown')?.checked ?? true,
-            shutdown_tagging_grace_seconds: 0,
             ort_enable_profiling: $('#check-ort-enable-profiling')?.checked ?? false,
             ort_profile_dir: ($('#input-ort-profile-dir')?.value || '').trim() || './ort_traces',
             gpu_backend: $('#select-gpu-backend')?.value || 'auto',
@@ -520,7 +519,15 @@ export function initSettings() {
                 }
             }, 480);
         } else if (result.error) {
-            alert('Save failed: ' + JSON.stringify(result.error));
+            const msg = Array.isArray(result.error)
+                ? result.error
+                    .map((e) => {
+                        const field = Array.isArray(e.loc) ? e.loc.join('.') : '';
+                        return field ? `${field}: ${e.msg || JSON.stringify(e)}` : (e.msg || JSON.stringify(e));
+                    })
+                    .join('\n')
+                : String(result.error);
+            alert('Save failed:\n' + msg);
         } else {
             alert('Save failed');
         }

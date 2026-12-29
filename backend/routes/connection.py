@@ -4,8 +4,8 @@ import logging
 
 from fastapi import APIRouter
 
-from backend.config import get_config, save_config
-from backend.hydrus.client import HydrusClient
+from backend.config import get_config, get_persisted_config, save_config
+from backend.hydrus.client import HydrusClient, evict_hydrus_client, invalidate_hydrus_client_pool
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -36,13 +36,23 @@ async def test_connection(body: dict | None = None):
     client = HydrusClient(url, api_key)
     try:
         result = await client.verify_access_key()
-        # Save working credentials to config
-        config.hydrus_api_url = url
-        config.hydrus_api_key = api_key
-        save_config(config)
-        log.info("Hydrus API access verified url=%s", url)
-        return {"success": True, "result": result}
+        base = get_persisted_config()
+        creds_changed = (base.hydrus_api_url, base.hydrus_api_key) != (url, api_key)
+        updated_cfg = base.model_copy(update={"hydrus_api_url": url, "hydrus_api_key": api_key})
+        persisted = save_config(updated_cfg)
+        if creds_changed:
+            await invalidate_hydrus_client_pool()
+        log.info("Hydrus API access verified url=%s persisted=%s", url, persisted)
+        out: dict = {"success": True, "result": result}
+        if persisted is False:
+            out["persisted"] = False
+            out["warning"] = (
+                "Credentials applied for this session only; config file is read-only "
+                "(common in Docker). Edit config.yaml on the host to persist."
+            )
+        return out
     except Exception as e:
+        await evict_hydrus_client(url, api_key)
         log.warning("Hydrus connection test failed url=%s: %s", url, e)
         return {"success": False, "error": str(e)}
 

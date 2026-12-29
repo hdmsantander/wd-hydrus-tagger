@@ -102,7 +102,7 @@ export const api = {
     loadModel: (name) =>
         request('POST', `/api/tagger/models/${name}/load`),
 
-    predict: (fileIds, generalThreshold, characterThreshold, batchSize = null) => {
+    predict: (fileIds, generalThreshold, characterThreshold, batchSize = null, opts = {}) => {
         const body = {
             file_ids: fileIds,
             general_threshold: generalThreshold,
@@ -110,6 +110,12 @@ export const api = {
         };
         if (batchSize != null && Number.isFinite(batchSize) && batchSize > 0) {
             body.batch_size = batchSize;
+        }
+        if (opts && opts.modelName) {
+            body.model_name = opts.modelName;
+        }
+        if (opts && opts.serviceKey) {
+            body.service_key = opts.serviceKey;
         }
         return request('POST', '/api/tagger/predict', body);
     },
@@ -171,6 +177,12 @@ export const api = {
         };
 
         const done = new Promise((resolve, reject) => {
+            let settled = false;
+            const finish = (fn, value) => {
+                if (settled) return;
+                settled = true;
+                fn(value);
+            };
             ws.onmessage = (ev) => {
                 let msg;
                 try {
@@ -230,19 +242,19 @@ export const api = {
                         );
                         err.code = 'tagging_busy';
                         err.snapshot = msg.snapshot;
-                        reject(err);
+                        finish(reject, err);
                         ws.close();
                         return;
                     }
                     if (msg.code === 'empty_queue' || msg.code === 'invalid_file_ids') {
                         clearController();
-                        reject(new Error(msg.message || 'Invalid tagging request'));
+                        finish(reject, new Error(msg.message || 'Invalid tagging request'));
                         ws.close();
                         return;
                     }
                     if (Array.isArray(msg.partial_results)) {
                         clearController();
-                        resolve({
+                        finish(resolve, {
                             type: 'stopped',
                             stopped: true,
                             results: msg.partial_results,
@@ -253,7 +265,7 @@ export const api = {
                         });
                     } else {
                         clearController();
-                        reject(new Error(msg.message || 'WebSocket error'));
+                        finish(reject, new Error(msg.message || 'WebSocket error'));
                     }
                     ws.close();
                     return;
@@ -261,18 +273,25 @@ export const api = {
 
                 if (msg.type === 'complete' || msg.type === 'stopped') {
                     clearController();
-                    resolve(msg);
+                    finish(resolve, msg);
                     ws.close();
                 }
             };
 
             ws.onerror = () => {
                 clearController();
-                reject(new Error('WebSocket connection failed'));
+                finish(reject, new Error('WebSocket connection failed'));
                 try {
                     ws.close();
                 } catch (_) {
                     /* ignore */
+                }
+            };
+
+            ws.onclose = () => {
+                if (!settled) {
+                    clearController();
+                    finish(reject, new Error('Tagging WebSocket closed before the run finished'));
                 }
             };
 

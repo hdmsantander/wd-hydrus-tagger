@@ -125,7 +125,7 @@
                         <p>Same as <a href="https://github.com/lannashelton/hydrus-ai-taggers" target="_blank" rel="noopener noreferrer">hydrus-ai-taggers</a>: tags are written <strong>directly</strong> to the selected local tag service via the Hydrus API. There is <strong>no pending queue</strong> and no confirmation step in this app (unlike WD tagging’s results review).</p>
                         <ul class="face-hydrus-workflow-list">
                             <li><strong>After Detect</strong> — marker on the face tag service only.</li>
-                            <li><strong>Incremental detect</strong> — embeddings stay in SQLite; new runs skip files already in the DB or already marked in Hydrus (unless <strong>Replace existing</strong>).</li>
+                            <li><strong>Incremental detect</strong> — embeddings stay in SQLite; new runs skip files already in the DB or already marked in Hydrus (unless <strong>Rescan on detect</strong>).</li>
                             <li><strong>After Recognize</strong> — clusters the <strong>entire</strong> embedding database (not just the current selection), then writes <code>person:p1</code>, … plus the recognized marker. <strong>Replace person tags</strong> (default on) overwrites previous <code>person:p#</code> in Hydrus.</li>
                             <li><strong>Real names</strong> — in Hydrus: <em>Tags → manage tag siblings</em>, e.g. <code>person:p1</code> → <code>person:alice</code> (not done here).</li>
                         </ul>
@@ -370,7 +370,7 @@
                 <div class="form-group">
                     <label for="input-hydrus-web-url">Hydrus web URL (optional)</label>
                     <input type="url" id="input-hydrus-web-url" placeholder="e.g. http://127.0.0.1:8080" autocomplete="off" title="floogulinc/hydrus-web base URL. When set, the gallery and image viewer show a link to open the library UI in a new tab.">
-                    <p class="info-text settings-hint" style="margin-top:0.35rem;margin-bottom:0;">Leave empty to hide. Use the same host your browser can reach (e.g. Docker compose <code>--profile hydrus-web</code> on port 8080).</p>
+                    <p class="info-text settings-hint" style="margin-top:0.35rem;margin-bottom:0;">Leave empty to hide. Use the standalone <code>hydrus-web</code> service URL reachable by your browser (e.g. <code>http://127.0.0.1:8080</code>).</p>
                 </div>
 
                 <h3 class="settings-subhead">Tag prefixes</h3>
@@ -453,9 +453,9 @@
                 </details>
 
                 <details class="settings-details">
-                    <summary class="settings-details-summary">Session auto-tune (Tag all)</summary>
+                    <summary class="settings-details-summary">Session auto-tune (Tag all, session-only)</summary>
                     <p class="info-text settings-hint">
-                        <strong>Tag all only.</strong> After warm-up, the server searches batch size, Hydrus parallelism, and optionally ONNX CPU intra-op threads (one phase at a time).
+                        <strong>Session-only (not saved to <code>config.yaml</code>). Tag all only.</strong> After warm-up, the server searches batch size, Hydrus parallelism, and optionally ONNX CPU intra-op threads (one phase at a time).
                         This is online measurement over discrete knobs — not ML training. When auto-tune is enabled, the progress panel always includes the performance timing overlay for each batch.
                     </p>
                     <div class="form-group">
@@ -573,7 +573,7 @@
                     </label>
                 </div>
                 <p class="info-text settings-hint" style="margin-top:0;">
-                    Per-run rescan: enable <strong>Replace existing</strong> in the Face tagging panel before Detect.
+                    Per-run rescan: enable <strong>Rescan on detect</strong> in the Face tagging panel before Detect.
                 </p>
                 <div class="form-group">
                     <label for="input-face-target-service">Face tag service name (empty = default tag service)</label>
@@ -596,7 +596,7 @@
                     <input type="text" id="input-face-marker-recognized" value="face ai generated tags" autocomplete="off">
                 </div>
                 <div class="form-group">
-                    <label for="input-face-video-frames">Video frames to sample</label>
+                    <label for="input-face-video-frames">Video frames to sample (reserved — videos currently skipped)</label>
                     <input type="number" id="input-face-video-frames" min="1" max="120" step="1" value="30">
                 </div>
 
@@ -667,7 +667,7 @@
                             </button>
                         </div>
                         <div class="image-viewer-toolbar-cluster image-viewer-toolbar-cluster--nav" aria-label="File navigation">
-                            <button type="button" id="btn-viewer-hydrus-web" class="btn btn-sm" style="display:none;" title="Open Hydrus web (library UI) in a new tab" aria-label="Open Hydrus web in a new tab">Hydrus web</button>
+                            <a id="btn-viewer-hydrus-web" class="btn btn-sm" style="display:none;" target="_blank" rel="noopener noreferrer" title="Open Hydrus web (library UI) in a new tab" aria-label="Open Hydrus web in a new tab">Hydrus web</a>
                             <button type="button" id="btn-viewer-nav-scope" class="btn btn-sm btn-viewer-nav-scope" style="display:none;" aria-pressed="true" title="Selection navigation on: loop selected images. Click for full gallery search order." aria-label="Toggle selection vs full gallery navigation">
                                 <svg class="btn-viewer-nav-scope-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
                                     <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>

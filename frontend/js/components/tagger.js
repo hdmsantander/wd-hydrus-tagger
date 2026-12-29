@@ -16,7 +16,7 @@ import {
     requestProgressFrame,
     syncTrainingProgressBar,
 } from './progress.js';
-import { expectServerShutdownSoon } from '../server_offline.js';
+import { expectServerShutdownSoon, isOfflineScreenShown } from '../server_offline.js';
 import { syncIncrementalHydrusApplyEveryVisibility } from './settings.js';
 import {
     formatCalibrationOneLine,
@@ -451,9 +451,9 @@ function buildResultCard(result) {
     const tagBlockChildren = [];
     if (hasStruct) {
         tagBlockChildren.push(
-            renderTagCategory('General', 'general', g),
-            renderTagCategory('Character', 'character', ch),
-            renderTagCategory('Rating', 'rating', rt),
+            renderTagCategory('General', 'general', g, result),
+            renderTagCategory('Character', 'character', ch, result),
+            renderTagCategory('Rating', 'rating', rt, result),
         );
     } else if (flat.length > 0) {
         tagBlockChildren.push(
@@ -578,7 +578,29 @@ function renderResults(results) {
     renderResultsPage();
 }
 
-function renderTagCategory(label, type, tags) {
+function _removeTagFromResultFlatList(result, type, name) {
+    if (!result || !Array.isArray(result.tags)) return;
+    const generalPrefix = $('#input-general-prefix')?.value || '';
+    const characterPrefix = $('#input-character-prefix')?.value || 'character:';
+    const ratingPrefix = $('#input-rating-prefix')?.value || 'rating:';
+    const base = String(name).replace(/_/g, ' ');
+    let candidate = base;
+    if (type === 'general') {
+        candidate = generalPrefix ? `${generalPrefix}${base}` : base;
+    } else if (type === 'character') {
+        candidate = `${characterPrefix}${base}`;
+    } else if (type === 'rating') {
+        candidate = `${ratingPrefix}${name}`;
+    }
+    const target = candidate.trim().toLowerCase();
+    const filterList = (list) => list.filter((t) => String(t).trim().toLowerCase() !== target);
+    result.tags = filterList(result.tags);
+    if (Array.isArray(result.formatted_tags)) {
+        result.formatted_tags = filterList(result.formatted_tags);
+    }
+}
+
+function renderTagCategory(label, type, tags, result = null) {
     const entries = Object.entries(tags);
     if (entries.length === 0 && type !== 'rating') return el('div');
 
@@ -595,6 +617,7 @@ function renderTagCategory(label, type, tags) {
                         onClick: (e) => {
                             e.target.closest('.tag-chip').remove();
                             delete tags[name];
+                            _removeTagFromResultFlatList(result, type, name);
                         },
                     }),
                 ])
@@ -733,7 +756,7 @@ async function runTagging(fileIds, options = {}) {
         gpuBackend: cfg.gpu_backend || 'auto',
     });
 
-    const progressObserverUi = observerOverlayOpen || !isControllerTab();
+    const progressObserverUi = false;
 
     const barAmounts = () =>
         resolveProgressBarCounts({
@@ -1431,8 +1454,14 @@ export function initTagger() {
     const btnObs = $('#btn-observer-progress');
 
     refreshRemoteTaggingUi = async () => {
-        const r = await api.getTaggingSessionStatus();
-        if (!r.success) return;
+        if (isOfflineScreenShown()) return;
+        let r;
+        try {
+            r = await api.getTaggingSessionStatus();
+        } catch {
+            return;
+        }
+        if (!r || !r.success) return;
         const controller = isControllerTab();
         const remoteBusy = r.active && !controller;
         setState({ taggingLockedByOtherTab: remoteBusy });

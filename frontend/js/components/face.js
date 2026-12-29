@@ -3,7 +3,7 @@
  */
 
 import { api } from '../api.js';
-import { getState, setState } from '../state.js';
+import { getState, setState, subscribe } from '../state.js';
 import { $ } from '../utils/dom.js';
 import {
     showProgress,
@@ -286,7 +286,7 @@ export async function refreshFaceStatus() {
     updateFaceActionButtons();
 }
 
-function populateFaceServiceSelect() {
+function populateFaceServiceSelect(preferredName = '') {
     const select = $('#select-face-service');
     if (!select) return;
     const services = getState().services || [];
@@ -297,14 +297,23 @@ function populateFaceServiceSelect() {
         opt.textContent = svc.name;
         select.appendChild(opt);
     }
+    const want = String(preferredName || '').trim().toLowerCase();
+    if (want) {
+        for (const o of select.options) {
+            if (String(o.textContent || '').trim().toLowerCase() === want) {
+                select.value = o.value;
+                return;
+            }
+        }
+    }
     const wd = $('#select-service');
     if (wd && wd.value) {
         select.value = wd.value;
     }
 }
 
-export function syncFaceServiceSelect() {
-    populateFaceServiceSelect();
+export function syncFaceServiceSelect(preferredName = '') {
+    populateFaceServiceSelect(preferredName);
 }
 
 function clearFaceProgressHandlers() {
@@ -312,7 +321,7 @@ function clearFaceProgressHandlers() {
     if (stop) stop.onclick = null;
 }
 
-function showFaceProgress(total, title, detail) {
+function showFaceProgress(total, title, detail, { showStop = true } = {}) {
     setProgressControlMode({ controller: true });
     showProgress(total, { title, detail });
     for (const sel of ['#btn-progress-pause', '#btn-progress-resume', '#btn-progress-flush', '#btn-tuning-approve']) {
@@ -320,16 +329,18 @@ function showFaceProgress(total, title, detail) {
         if (btn) btn.style.display = 'none';
     }
     const stop = $('#btn-progress-stop');
-    if (stop) stop.style.display = 'inline-block';
     setProgressActivityPhase('load');
     if (stop) {
-        stop.disabled = false;
+        stop.style.display = showStop ? 'inline-block' : 'none';
+        stop.disabled = !showStop;
         stop.textContent = 'Stop';
-        stop.onclick = () => {
-            stop.disabled = true;
-            stop.textContent = 'Stopping…';
-            faceWsCancel?.();
-        };
+        stop.onclick = showStop
+            ? () => {
+                stop.disabled = true;
+                stop.textContent = 'Stopping…';
+                faceWsCancel?.();
+            }
+            : null;
     }
 }
 
@@ -473,7 +484,7 @@ export async function runRecognize({ keepOverlay = false, fromPipeline = false }
     setState({ processing: true });
     updateFaceActionButtons();
     setFacePipelineStep('recognize');
-    showFaceProgress(5, title, `Recognize 1/5 — Cluster (min 20 faces) · ${stageHint}`);
+    showFaceProgress(5, title, `Recognize 1/5 — Cluster (min 20 faces) · ${stageHint}`, { showStop: false });
     setProgressActivityPhase('run');
     let recognizePoll = null;
     const stopRecognizePoll = () => {
@@ -574,6 +585,8 @@ export async function runFacePipeline(fileIds, { tagAll = false } = {}) {
 
 export function initFace() {
     populateFaceServiceSelect();
+    subscribe('fileIds', () => updateFaceActionButtons());
+    subscribe('selectedIds', () => updateFaceActionButtons());
 
     $('#btn-face-run-pipeline-selected')?.addEventListener('click', () => {
         const ids = [...getState().selectedIds];
@@ -608,7 +621,9 @@ export function initFace() {
     });
 
     $('#btn-face-recognize')?.addEventListener('click', () => {
-        void runRecognize();
+        runRecognize().catch((err) => {
+            alert('Face recognition failed: ' + (err?.message || err));
+        });
     });
 
     $('#btn-face-reset')?.addEventListener('click', async () => {

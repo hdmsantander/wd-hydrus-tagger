@@ -31,6 +31,15 @@ async def invalidate_hydrus_client_pool() -> None:
     await aclose_all_hydrus_clients()
 
 
+async def evict_hydrus_client(api_url: str, access_key: str) -> None:
+    """Remove and close a single pooled client (e.g. failed credential probe)."""
+    key = (api_url.rstrip("/"), access_key)
+    async with _pool_lock:
+        client = _client_pool.pop(key, None)
+    if client is not None:
+        await client.aclose()
+
+
 class HydrusClient:
     def __init__(self, api_url: str, access_key: str):
         self.api_url = api_url.rstrip("/")

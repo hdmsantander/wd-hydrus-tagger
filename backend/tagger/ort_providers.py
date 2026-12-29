@@ -76,17 +76,14 @@ def resolve_ort_providers(
     """Pick ONNX Runtime providers for WD and face models.
 
     ``gpu_backend``:
-    - ``auto`` — first available GPU EP for the platform, else CPU
-    - ``cuda`` / ``rocm`` / ``directml`` — force a specific EP family when installed
+    - ``auto`` — first available GPU EP for the platform when ``use_gpu`` is true, else CPU
+    - ``cuda`` / ``rocm`` / ``directml`` — select a specific EP family when ``use_gpu`` is true
     - ``cpu`` — CPU only (ignores ``use_gpu``)
     """
     avail = available_ort_providers()
     backend = (gpu_backend or "auto").strip().lower()
 
-    if backend == "cpu":
-        return [CPU_PROVIDER]
-
-    if not use_gpu and backend == "auto":
+    if backend == "cpu" or not use_gpu:
         return [CPU_PROVIDER]
 
     if backend in _BACKEND_TO_EP:
