@@ -51,6 +51,7 @@ def _installed_ort_wheel_names() -> list[str]:
         "onnxruntime-gpu",
         "onnxruntime-rocm",
         "onnxruntime-migraphx",
+        "onnxruntime-directml",
     )
     found: list[str] = []
     try:
@@ -79,6 +80,7 @@ def _check_imports() -> bool:
         ("onnxruntime", "onnxruntime"),
         ("huggingface_hub", "huggingface_hub"),
         ("websockets", "websockets"),
+        ("prometheus_fastapi_instrumentator", "prometheus-fastapi-instrumentator"),
     ]
     for mod, pip_name in modules:
         try:
@@ -121,7 +123,11 @@ def _check_config_and_paths(root: Path) -> bool:
     import yaml
     from pydantic import ValidationError
 
-    from backend.config import AppConfig, stable_models_dir_for_config
+    from backend.config import (
+        AppConfig,
+        apply_runtime_config_overrides,
+        stable_models_dir_for_config,
+    )
 
     if cfg_path.is_file():
         try:
@@ -141,6 +147,8 @@ def _check_config_and_paths(root: Path) -> bool:
             _ok("config.yaml absent — using code defaults for path checks")
         cfg = AppConfig()
 
+    cfg = apply_runtime_config_overrides(cfg)
+
     models_dir = Path(stable_models_dir_for_config(cfg.models_dir)).expanduser().resolve()
     try:
         models_dir.mkdir(parents=True, exist_ok=True)
@@ -148,6 +156,15 @@ def _check_config_and_paths(root: Path) -> bool:
         _fail(f"models_dir not writable: {models_dir} ({e})")
         return False
     _ok(f"models_dir ready: {models_dir}")
+
+    _fdb = Path(cfg.face_embeddings_db_path).expanduser()
+    face_db_parent = (_fdb if _fdb.is_absolute() else (root / _fdb)).resolve().parent
+    try:
+        face_db_parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        _fail(f"face_embeddings_db_path dir not writable: {face_db_parent} ({e})")
+        return False
+    _ok(f"face db dir writable: {face_db_parent}")
 
     # Log directory (per-run files under logs/runs/)
     logs_runs = root / "logs" / "runs"
@@ -188,8 +205,8 @@ def _check_gpu_inference(cfg) -> bool:
         )
 
     backend = (cfg.gpu_backend or "auto").strip().lower()
-    if backend == "cpu" or (not cfg.use_gpu and backend == "auto"):
-        planned = resolve_ort_providers(use_gpu=False, gpu_backend="auto")
+    if backend == "cpu" or not cfg.use_gpu:
+        planned = resolve_ort_providers(use_gpu=False, gpu_backend="cpu")
         _ok(f"inference plan (CPU): {', '.join(planned)}")
         return True
 

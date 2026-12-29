@@ -13,8 +13,20 @@ ort_traces/
 face_data/
 face_embeddings.db
 config.yaml
+config.yaml.bak
+config.yaml.*.bak
 *.onnx
 .claude/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.env
+.env.*
+.docker-rocm-deps/
 
 # Generated tagging log Markdown (keep reports/README.md tracked)
 reports/*.md

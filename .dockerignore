@@ -1,29 +1,37 @@
 # Virtualenv / local Python
 .venv/
 venv/
+hydrustagger/
 **/__pycache__/
 **/*.py[cod]
 *$py.class
+*.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 
-# VCS / IDE
+# VCS / IDE / Agent config
 .git/
 .gitignore
 .cursor/
 .idea/
 .vscode/
+.claude/
 
 # Runtime / mounted at container start (not needed in image layers)
 models/
 logs/
 ort_traces/
+face_data/
+face_embeddings.db
+.docker-rocm-deps/
 
 # Tests / coverage / reports (host runs pytest)
 tests/
 .coverage
+.coverage.*
 htmlcov/
+coverage.xml
 reports/
 
 # Docs not required at runtime
@@ -31,6 +39,8 @@ docs/
 
 # Local secrets / runtime config (compose bind-mounts this path)
 config.yaml
+config.yaml.bak
+config.yaml.*.bak
 
 # Misc
 *.md
@@ -39,3 +49,5 @@ Dockerfile*
 docker-compose*.yml
 .env
 .env.*
+commit.sh
+error
