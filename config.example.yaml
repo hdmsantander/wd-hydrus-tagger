@@ -1,7 +1,10 @@
 # Copy to config.yaml and edit. Authoritative defaults live in backend/config.py (AppConfig).
-# This example targets: 8 physical CPU cores + 32 GB RAM + fast NVMe (M.2) on Linux
-# (e.g. Ryzen 7 5700X3D class). Hydrus and the tagger on the same machine benefit from a slightly
-# larger metadata chunk; keep batch_size and hydrus_download_parallel aligned with core count.
+# This example targets: 8 physical CPU cores (Ryzen 7 5700X3D) + 32 GB RAM + AMD ROCm/MIGraphX GPU
+# (e.g. Radeon RX 7800 XT 16 GiB) with split NVMe (OS / ~/.cache) + high-capacity HDD media storage.
+# Recommended 3-service Hydrus setup (see docs/BACKLOG.md):
+#   - "my tags"  : human-curated structured tags (person:*, character:*, series:*; read-only truth)
+#   - "tagger"   : automated WD14 tags (target_tag_service)
+#   - "ai faces" : dedicated face detection & person clustering service (face_target_tag_service)
 #
 # Linux extras (optional):
 #   pip install -e ".[perf]"   # uvloop: faster asyncio for Hydrus HTTP + WebSockets
@@ -38,8 +41,8 @@ face_model_pack: buffalo_l
 face_models_dir: './models/face'
 face_embeddings_db_path: './face_data/face_embeddings.db'
 face_det_threshold: 0.6
-face_target_tag_service: ''
-face_marker_detected: 'ai face detected'
+face_target_tag_service: 'ai faces'
+face_marker_detected: 'ai faces'
 face_marker_not_visible: 'face not visible'
 face_marker_recognized: 'face ai generated tags'
 face_person_tag_prefix: 'person:'
@@ -87,9 +90,10 @@ cpu_inter_op_threads: 1
 # ort_enable_profiling: false
 # ort_profile_dir: ./ort_traces
 
-# Concurrent Hydrus HTTP downloads per inference batch (I/O bound). ~batch_size is typical on LAN;
-# lower (e.g. 4) if the client API or disk struggles.
-hydrus_download_parallel: 8
+# Concurrent Hydrus HTTP downloads per inference batch (I/O bound).
+# Use 4–8 (e.g. 6) when Hydrus client_files reside on a rotational HDD to avoid head thrashing;
+# raise to 8–16 when Hydrus media lives on local NVMe.
+hydrus_download_parallel: 6
 
 # File IDs per get_file_metadata call (tagging prefetch + gallery). On NVMe + 32 GB RAM, 512
 # cuts round-trips vs 256; lower if Hydrus or network struggles with large JSON bodies.

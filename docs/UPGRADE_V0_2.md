@@ -1,4 +1,6 @@
-# Release & Migration Notes — `v0.2.0`
+# Release & Migration Notes — `v0.2.0` / `v0.2.1`
+
+`v0.2.1` adds the formalized multi-wave engineering backlog and hardware optimization baseline ([BACKLOG.md](BACKLOG.md)) onto `main` — locking in the three-service Hydrus architecture (`my tags` / `tagger` / `ai faces` with `ai faces` as the canonical detected-face marker), RDNA 3 ROCm/MIGraphX + split NVMe/HDD tuning targets, and the sequenced supervised model-training roadmap — right after the `v0.2.0` baseline release (`bd49d34`).
 
 `v0.2.0` unifies all prior feature work (`docker-migration`, `feat/ai-face-tagging`, `cursor/amd-gpu-provider-autodetect-4408`, and `chore/housekeeping-v-1`) onto `main`, applies P0/P1 reliability and hygiene fixes, migrates the live face embeddings database into `./face_data/`, and extracts `hydrus-web` into an independent Linux service.
 

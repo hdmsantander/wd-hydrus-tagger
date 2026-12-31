@@ -7,7 +7,7 @@ include = ["backend*"]
 
 [project]
 name = "wd-hydrus-tagger"
-version = "0.2.0"
+version = "0.2.1"
 description = "WD14 Tagger integration for Hydrus Network via Web UI"
 requires-python = ">=3.10"
 dependencies = [

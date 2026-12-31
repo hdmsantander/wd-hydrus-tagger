@@ -2,7 +2,7 @@
 
 A web tool that automatically generates tags for images in Hydrus Network using WD14 Tagger v3.
 
-The **web UI is English by default**. See **[docs/UPGRADE_V0_2.md](docs/UPGRADE_V0_2.md)** for the `v0.2.0` release & migration notes (including standalone `hydrus-web` extraction and face DB migration), and [docs/UPGRADE.md](docs/UPGRADE.md) for earlier history.
+The **web UI is English by default**. See **[docs/UPGRADE_V0_2.md](docs/UPGRADE_V0_2.md)** for the `v0.2.0` / `v0.2.1` release & migration notes (including standalone `hydrus-web` extraction and face DB migration), **[docs/BACKLOG.md](docs/BACKLOG.md)** for the multi-wave face retagging, hardware optimization & Hydrus model-training roadmap, and [docs/UPGRADE.md](docs/UPGRADE.md) for earlier history.
 
 ---
 
@@ -15,6 +15,7 @@ The **web UI is English by default**. See **[docs/UPGRADE_V0_2.md](docs/UPGRADE_
 - [Testing (markers, targeted runs)](#development--tests) · [docs/TESTING.md](docs/TESTING.md) · [docs/WARNINGS.md](docs/WARNINGS.md)
 - [Docker](docs/DOCKER.md)
 - [Face tagging (AI)](docs/FACE_TAGGING.md)
+- [Engineering backlog & roadmap](docs/BACKLOG.md)
 - [Privacy & data handling](docs/PRIVACY.md)
 - [Hydrus Network Setup](#hydrus-network-setup)
 - [Configuration](#configuration)
